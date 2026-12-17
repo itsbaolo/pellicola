@@ -479,6 +479,32 @@ mod tests {
     }
 
     #[test]
+    fn scheda_persona() {
+        let (url, server) = fake_server(
+            "200 OK",
+            r#"{"Id":"p1","Name":"Brad Pitt","Overview":"Attore statunitense.","PremiereDate":"1963-12-17T23:00:00.0000000Z",
+                "ProductionLocations":["Shawnee, Oklahoma, USA"],"ProviderIds":{"Imdb":"nm0000093"}}"#,
+        );
+        let p = person(&sessione(url), "dev1", "p1").unwrap();
+        assert_eq!(p.name, "Brad Pitt");
+        assert_eq!(p.premiere_date.as_deref(), Some("1963-12-17T23:00:00.0000000Z"));
+        assert_eq!(p.end_date, None);
+        assert_eq!(p.production_locations, ["Shawnee, Oklahoma, USA"]);
+        assert_eq!(p.provider_ids.get("Imdb").map(String::as_str), Some("nm0000093"));
+        assert!(server.join().unwrap().starts_with("GET /Users/u1/Items/p1 "));
+    }
+
+    #[test]
+    fn film_della_persona() {
+        let (url, server) = fake_server("200 OK", r#"{"Items":[{"Id":"m1","Name":"Fight Club"}],"TotalRecordCount":1}"#);
+        let film = person_movies(&sessione(url), "dev1", "p1").unwrap();
+        assert_eq!(film[0].name, "Fight Club");
+        let req = server.join().unwrap();
+        assert!(req.contains("PersonIds=p1&IncludeItemTypes=Movie"));
+        assert!(req.contains("CollapseBoxSetItems=false"));
+    }
+
+    #[test]
     fn elenco_con_token_scaduto() {
         let (url, server) = fake_server("401 Unauthorized", "");
         assert!(movies(&sessione(url), "dev1").unwrap_err().contains("Sessione scaduta"));
