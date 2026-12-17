@@ -146,7 +146,13 @@ pub struct Named {
 #[derive(Deserialize, Debug, PartialEq)]
 #[serde(rename_all = "PascalCase")]
 pub struct Person {
+    #[serde(default)]
+    pub id: String,
     pub name: String,
+    /// Personaggio interpretato, per gli attori.
+    pub role: Option<String>,
+    /// Presente se Jellyfin ha la foto.
+    pub primary_image_tag: Option<String>,
     /// Actor, Director, Writer...
     #[serde(rename = "Type")]
     pub kind: String,
@@ -235,6 +241,43 @@ pub fn item(s: &Session, device_id: &str, id: &str) -> Result<Item, String> {
 
 pub fn similar(s: &Session, device_id: &str, id: &str) -> Result<Vec<Item>, String> {
     let path = format!("/Items/{id}/Similar?userId={}&limit=12", s.user_id);
+    let r: ItemsResponse = get(s, device_id, &path)?.json().map_err(|e| format!("Risposta non valida: {e}"))?;
+    Ok(r.items)
+}
+
+/// Scheda di un attore, sceneggiatore o regista.
+#[derive(Deserialize, Debug, PartialEq, Default)]
+#[serde(rename_all = "PascalCase")]
+pub struct PersonDetails {
+    pub id: String,
+    pub name: String,
+    /// Biografia (spesso assente).
+    pub overview: Option<String>,
+    /// Nascita, es. "1963-12-17T23:00:00.0000000Z" (mezzanotte italiana scritta in UTC).
+    pub premiere_date: Option<String>,
+    /// Morte.
+    pub end_date: Option<String>,
+    /// Luogo di nascita.
+    #[serde(default)]
+    pub production_locations: Vec<String>,
+    /// Es. {"Imdb": "nm0000093", "Tmdb": "287"}
+    #[serde(default)]
+    pub provider_ids: std::collections::HashMap<String, String>,
+}
+
+pub fn person(s: &Session, device_id: &str, id: &str) -> Result<PersonDetails, String> {
+    get(s, device_id, &format!("/Users/{}/Items/{id}", s.user_id))?
+        .json()
+        .map_err(|e| format!("Risposta non valida: {e}"))
+}
+
+/// Film del server in cui compare la persona, dal più recente.
+pub fn person_movies(s: &Session, device_id: &str, id: &str) -> Result<Vec<Item>, String> {
+    let path = format!(
+        "/Users/{}/Items?PersonIds={id}&IncludeItemTypes=Movie&Recursive=true&CollapseBoxSetItems=false\
+         &SortBy=ProductionYear,SortName&SortOrder=Descending&Fields=OriginalTitle,Genres,People",
+        s.user_id
+    );
     let r: ItemsResponse = get(s, device_id, &path)?.json().map_err(|e| format!("Risposta non valida: {e}"))?;
     Ok(r.items)
 }
