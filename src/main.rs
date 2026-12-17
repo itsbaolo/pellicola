@@ -325,6 +325,32 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
+    // Pulsante Indietro del player: si torna alla libreria, non alla scheda.
+    let weak = ui.as_weak();
+    let ctl = control.clone();
+    ui.on_back_home(move || {
+        let ui = weak.unwrap();
+        ui.set_detail_open(false);
+        if let Some(c) = ctl() {
+            c.quit();
+        }
+    });
+
+    // Il pulsante lo disegna mpv sopra il video, in pixel fisici della finestra.
+    let weak = ui.as_weak();
+    let ctl = control.clone();
+    ui.on_back_overlay(move |show, x, y, w, h| {
+        let Some(c) = ctl() else { return };
+        if !show {
+            c.command(&["osd-overlay", "1", "none", ""]);
+            return;
+        }
+        let ui = weak.unwrap();
+        let (s, size) = (ui.window().scale_factor(), ui.window().size());
+        let ass = player::back_button_ass(x * s, y * s, w * s, h * s);
+        c.command(&["osd-overlay", "1", "ass-events", &ass, &size.width.to_string(), &size.height.to_string()]);
+    });
+
     let weak = ui.as_weak();
     ui.on_toggle_fullscreen(move || {
         let w = weak.unwrap();

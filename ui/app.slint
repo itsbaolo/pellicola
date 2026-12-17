@@ -393,6 +393,10 @@ export component AppWindow inherits Window {
     callback play(string, float);
     callback open-url(string);
     callback stop();
+    // Dal player torna alla libreria: ferma il film e chiude la scheda.
+    callback back-home();
+    // (visibile, x, y, larghezza, altezza) del pulsante Indietro disegnato da mpv
+    callback back-overlay(bool, length, length, length, length);
     callback toggle-fullscreen();
     // (testo, ctrl, alt, maiusc) -> tasto gestito da mpv
     callback mpv-key(string, bool, bool, bool) -> bool;
@@ -523,8 +527,36 @@ export component AppWindow inherits Window {
 
     // Durante la riproduzione il video di mpv copre la finestra ma non riceve input:
     // tastiera e mouse arrivano qui e vengono girati a mpv.
-    if root.playing: Rectangle {
+    if root.playing: player-area := Rectangle {
         background: black;
+
+        // Pulsante "Indietro": lo disegna mpv (back-overlay), qui ci sono area cliccabile e timer.
+        property <length> back-x: 20px;
+        property <length> back-y: 20px;
+        property <length> back-w: 150px;
+        property <length> back-h: 44px;
+        property <bool> controls: false;
+        changed controls => {
+            root.back-overlay(self.controls, self.back-x, self.back-y, self.back-w, self.back-h);
+        }
+        function show-controls() {
+            self.controls = true;
+            hide-timer.stop();
+            hide-timer.start();
+        }
+        function on-back(x: length, y: length) -> bool {
+            return self.controls && x >= self.back-x && x <= self.back-x + self.back-w
+                && y >= self.back-y && y <= self.back-y + self.back-h;
+        }
+        hide-timer := Timer {
+            interval: 3s;
+            running: false;
+            triggered => {
+                parent.controls = false;
+                self.stop();
+            }
+        }
+
         FocusScope {
             init => { self.focus(); }
             key-pressed(e) => {
@@ -539,11 +571,22 @@ export component AppWindow inherits Window {
                 root.mpv-key(e.text, e.modifiers.control, e.modifiers.alt, e.modifiers.shift) ? accept : reject
             }
 
-            TouchArea {
-                changed mouse-x => { root.mpv-mouse(self.mouse-x, self.mouse-y); }
-                changed mouse-y => { root.mpv-mouse(self.mouse-x, self.mouse-y); }
+            ta := TouchArea {
+                changed mouse-x => {
+                    root.mpv-mouse(self.mouse-x, self.mouse-y);
+                    player-area.show-controls();
+                }
+                changed mouse-y => {
+                    root.mpv-mouse(self.mouse-x, self.mouse-y);
+                    player-area.show-controls();
+                }
                 pointer-event(e) => {
                     if e.kind != PointerEventKind.down && e.kind != PointerEventKind.up {
+                        return;
+                    }
+                    if e.kind == PointerEventKind.down && e.button == PointerEventButton.left
+                        && player-area.on-back(self.mouse-x, self.mouse-y) {
+                        root.back-home();
                         return;
                     }
                     root.mpv-input(
@@ -551,12 +594,27 @@ export component AppWindow inherits Window {
                         e.button == PointerEventButton.left ? "MBTN_LEFT"
                             : e.button == PointerEventButton.right ? "MBTN_RIGHT" : "MBTN_MID");
                 }
-                double-clicked => { root.toggle-fullscreen(); }
+                double-clicked => {
+                    if !player-area.on-back(self.mouse-x, self.mouse-y) {
+                        root.toggle-fullscreen();
+                    }
+                }
                 scroll-event(e) => {
                     root.mpv-input("keypress", e.delta-y > 0 ? "WHEEL_UP" : "WHEEL_DOWN");
                     accept
                 }
             }
+        }
+
+        // Per lettori di schermo e automazione: lo stesso pulsante, invisibile.
+        Rectangle {
+            x: parent.back-x;
+            y: parent.back-y;
+            width: parent.back-w;
+            height: parent.back-h;
+            accessible-role: button;
+            accessible-label: "Indietro";
+            accessible-action-default => { root.back-home(); }
         }
     }
 }

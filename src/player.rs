@@ -213,9 +213,44 @@ impl Player {
     }
 }
 
+/// Pulsante "← Indietro" per l'OSD di mpv (formato ASS), in pixel fisici della finestra.
+/// Il video copre la finestra Slint, quindi il pulsante lo disegna mpv; il clic lo riceve Slint.
+pub fn back_button_ass(x: f32, y: f32, w: f32, h: f32) -> String {
+    let r = h / 2.0;
+    let c = r * 0.5523; // controllo di Bézier per approssimare un quarto di cerchio
+    let (wr, hr) = (w - r, h - r);
+    let pill = format!(
+        "m {r:.0} 0 l {wr:.0} 0 b {a:.0} 0 {w:.0} {b:.0} {w:.0} {r:.0} b {w:.0} {d:.0} {a:.0} {h:.0} {wr:.0} {h:.0} \
+         l {r:.0} {h:.0} b {e:.0} {h:.0} 0 {d:.0} 0 {r:.0} b 0 {b:.0} {e:.0} 0 {r:.0} 0",
+        a = wr + c,
+        b = r - c,
+        d = hr + c,
+        e = r - c,
+    );
+    format!(
+        "{{\\an7\\pos({x:.0},{y:.0})\\bord1\\shad0\\1c&H2A2A2A&\\3c&H5A5A5A&\\1a&H20&\\p1}}{pill}{{\\p0}}\n\
+         {{\\an5\\pos({cx:.0},{cy:.0})\\bord0\\shad0\\fnSegoe UI\\fs{fs:.0}\\1c&HFFFFFF&}}← Indietro",
+        cx = x + w / 2.0,
+        cy = y + h / 2.0,
+        fs = h * 0.45,
+    )
+}
+
 #[cfg(test)]
 mod tests {
-    use super::key_name;
+    use super::{back_button_ass, key_name};
+
+    #[test]
+    fn pulsante_indietro() {
+        let ass = back_button_ass(20.0, 20.0, 150.0, 44.0);
+        let (sfondo, testo) = ass.split_once('\n').unwrap();
+        assert!(sfondo.starts_with("{\\an7\\pos(20,20)"));
+        // la forma parte e torna allo stesso punto (22, 0): metà altezza
+        assert!(sfondo.contains("}m 22 0 l 128 0"));
+        assert!(sfondo.ends_with("22 0{\\p0}"));
+        assert!(testo.contains("\\pos(95,42)"));
+        assert!(testo.ends_with("← Indietro"));
+    }
     use slint::platform::Key;
 
     #[test]
