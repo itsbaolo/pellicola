@@ -159,13 +159,15 @@ pub fn fold(s: &str) -> String {
         .collect()
 }
 
-/// Testo in cui cercare: titolo, titolo originale, generi e regia.
+/// Testo in cui cercare: titolo, titolo originale, generi, regia e sceneggiatura.
 pub fn search_key(item: &Item) -> String {
-    let directors = item.people.iter().filter(|p| p.kind == "Director").map(|p| p.name.as_str());
+    // Spesso Jellyfin non ha il regista (sul server di casa mai) ma ha lo sceneggiatore, che per
+    // molti autori è la stessa persona: così "tarantino" trova i suoi film.
+    let authors = item.people.iter().filter(|p| p.kind == "Director" || p.kind == "Writer").map(|p| p.name.as_str());
     let parts: Vec<&str> = [item.name.as_str(), item.original_title.as_deref().unwrap_or("")]
         .into_iter()
         .chain(item.genres.iter().map(String::as_str))
-        .chain(directors)
+        .chain(authors)
         .collect();
     fold(&parts.join(" "))
 }
@@ -264,5 +266,12 @@ mod tests {
         assert!(!matches(&key, "miyazaki guerra"));
         // gli attori non contano
         assert!(!matches(&key, "hiiragi"));
+
+        // regista assente, come sul server di casa: si trova dallo sceneggiatore
+        let senza_regia = film(
+            r#"{"Id": "2", "Name": "Pulp Fiction", "Genres": ["Thriller", "Crime"],
+                "People": [{"Name": "Quentin Tarantino", "Type": "Actor"}, {"Name": "Quentin Tarantino", "Type": "Writer"}]}"#,
+        );
+        assert!(matches(&search_key(&senza_regia), "tarantino crime"));
     }
 }
