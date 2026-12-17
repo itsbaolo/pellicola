@@ -159,8 +159,12 @@ fn main() -> Result<(), slint::PlatformError> {
             let dev = jellyfin::device_id();
             let ticks = |secs: f64| (secs * TICKS_PER_SEC) as i64;
             let _ = jellyfin::report_playback(&s, &dev, &id, ticks(start), "");
+            // Senza risposta si guarda il film senza sottotitoli esterni.
+            let subtitles = jellyfin::item(&s, &dev, &id)
+                .map(|it| jellyfin::external_subtitles(&s, &it))
+                .unwrap_or_default();
             // Avanzamento periodico: se il programma si chiude male la posizione non va persa.
-            let result = player.wait(|pos| {
+            let result = player.wait(&subtitles, |pos| {
                 let _ = jellyfin::report_playback(&s, &dev, &id, ticks(pos), "/Progress");
             });
             // Se il film non parte non si tocca il punto di ripresa salvato.

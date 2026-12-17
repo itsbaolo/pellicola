@@ -115,6 +115,29 @@ pub struct Item {
     pub production_year: Option<i32>,
     pub run_time_ticks: Option<i64>,
     pub user_data: Option<UserData>,
+    /// Presente solo nella richiesta del singolo film.
+    #[serde(default)]
+    pub media_sources: Vec<MediaSource>,
+}
+
+#[derive(Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "PascalCase")]
+pub struct MediaSource {
+    pub id: String,
+    #[serde(default)]
+    pub media_streams: Vec<MediaStream>,
+}
+
+#[derive(Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "PascalCase")]
+pub struct MediaStream {
+    pub index: i32,
+    #[serde(rename = "Type")]
+    pub kind: String,
+    #[serde(default)]
+    pub is_external: bool,
+    pub codec: Option<String>,
+    pub display_title: Option<String>,
 }
 
 #[derive(Deserialize, Debug, PartialEq)]
@@ -148,7 +171,9 @@ fn get(s: &Session, device_id: &str, path: &str) -> Result<reqwest::blocking::Re
 
 pub fn movies(s: &Session, device_id: &str) -> Result<Vec<Item>, String> {
     let path = format!(
-        "/Users/{}/Items?IncludeItemTypes=Movie&Recursive=true&SortBy=SortName",
+        // Senza CollapseBoxSetItems=false, se l'utente "raggruppa i film in collezioni"
+        // al posto dei film arrivano le raccolte, che non si possono riprodurre.
+        "/Users/{}/Items?IncludeItemTypes=Movie&Recursive=true&SortBy=SortName&CollapseBoxSetItems=false",
         s.user_id
     );
     let r: ItemsResponse = get(s, device_id, &path)?.json().map_err(|e| format!("Risposta non valida: {e}"))?;
@@ -171,6 +196,26 @@ pub fn poster(s: &Session, device_id: &str, id: &str) -> Result<Vec<u8>, String>
 /// Flusso originale del file, senza transcodifica.
 pub fn stream_url(s: &Session, id: &str) -> String {
     format!("{}/Videos/{id}/stream?static=true", s.server_url)
+}
+
+/// Sottotitoli in file separati (quelli dentro il video li vede già mpv): (indirizzo, titolo).
+/// Riguardano la prima versione del film, la stessa che apre `stream_url`.
+pub fn external_subtitles(s: &Session, item: &Item) -> Vec<(String, String)> {
+    let Some(source) = item.media_sources.first() else { return Vec::new() };
+    source
+        .media_streams
+        .iter()
+        .filter(|m| m.kind == "Subtitle" && m.is_external)
+        .map(|m| {
+            // ASS/SSA restano come sono per non perdere gli stili; il resto lo converte il server in SRT.
+            let format = m.codec.as_deref().filter(|c| matches!(*c, "ass" | "ssa")).unwrap_or("srt");
+            let url = format!(
+                "{}/Videos/{}/{}/Subtitles/{}/Stream.{format}",
+                s.server_url, item.id, source.id, m.index
+            );
+            (url, m.display_title.clone().unwrap_or_default())
+        })
+        .collect()
 }
 
 /// Avvisa il server di inizio (`""`), avanzamento (`"/Progress"`) o fine (`"/Stopped"`) della riproduzione.
@@ -333,6 +378,7 @@ mod tests {
         assert_eq!(film[1].run_time_ticks, None);
         let req = server.join().unwrap();
         assert!(req.starts_with("GET /Users/u1/Items?IncludeItemTypes=Movie"));
+        assert!(req.contains("CollapseBoxSetItems=false"));
         assert!(req.contains("Token=\"tok\""));
     }
 
@@ -341,6 +387,26 @@ mod tests {
         let (url, server) = fake_server("401 Unauthorized", "");
         assert!(movies(&sessione(url), "dev1").unwrap_err().contains("Sessione scaduta"));
         server.join().unwrap();
+    }
+
+    #[test]
+    fn sottotitoli_esterni() {
+        let item: Item = serde_json::from_str(
+            r#"{"Id":"m1","Name":"Alien","MediaSources":[{"Id":"src1","MediaStreams":[
+                {"Index":0,"Type":"Video","Codec":"hevc"},
+                {"Index":2,"Type":"Subtitle","Codec":"subrip","IsExternal":false},
+                {"Index":3,"Type":"Subtitle","Codec":"subrip","IsExternal":true,"DisplayTitle":"Ita"},
+                {"Index":4,"Type":"Subtitle","Codec":"ass","IsExternal":true}]}]}"#,
+        )
+        .unwrap();
+        let subs = external_subtitles(&sessione("http://srv".into()), &item);
+        assert_eq!(
+            subs,
+            vec![
+                ("http://srv/Videos/m1/src1/Subtitles/3/Stream.srt".to_string(), "Ita".to_string()),
+                ("http://srv/Videos/m1/src1/Subtitles/4/Stream.ass".to_string(), String::new()),
+            ]
+        );
     }
 
     #[test]
@@ -358,3 +424,4 @@ mod tests {
         assert!(login("http://localhost", "  ", "x", "dev1").is_err());
     }
 }
+

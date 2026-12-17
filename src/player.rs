@@ -23,6 +23,7 @@ struct EndFile {
 
 const EVENT_SHUTDOWN: c_int = 1;
 const EVENT_END_FILE: c_int = 7;
+const EVENT_FILE_LOADED: c_int = 8;
 const END_FILE_REASON_ERROR: c_int = 4;
 const FORMAT_DOUBLE: c_int = 5;
 
@@ -171,8 +172,8 @@ impl Player {
     }
 
     /// Attende la fine della riproduzione e restituisce l'ultima posizione in secondi.
-    /// `progress` riceve la posizione ogni 10 secondi.
-    pub fn wait(self, mut progress: impl FnMut(f64)) -> Result<f64, String> {
+    /// `subtitles` (indirizzo, titolo) si aggiungono a file caricato; `progress` riceve la posizione ogni 10 secondi.
+    pub fn wait(self, subtitles: &[(String, String)], mut progress: impl FnMut(f64)) -> Result<f64, String> {
         let (lib, h) = (self.lib, self.h.0);
         // Se si chiude prima che il video parta, resta il punto di partenza.
         let mut pos = self.start;
@@ -185,6 +186,11 @@ impl Player {
             let ev = unsafe { &*(lib.wait_event)(h, 1.0) };
             match ev.id {
                 EVENT_SHUTDOWN => break Ok(pos),
+                EVENT_FILE_LOADED => {
+                    for (url, title) in subtitles {
+                        command(lib, h, &["sub-add", url, "auto", title]);
+                    }
+                }
                 EVENT_END_FILE => {
                     let end = unsafe { &*(ev.data as *const EndFile) };
                     break if end.reason == END_FILE_REASON_ERROR {
