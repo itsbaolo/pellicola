@@ -21,7 +21,18 @@ fn to_movie(it: &jellyfin::Item) -> Movie {
         poster: Default::default(),
         position: (position as f64 / TICKS_PER_SEC) as f32,
         duration: (it.run_time_ticks.unwrap_or(0) as f64 / TICKS_PER_SEC) as f32,
+        search: details::search_key(it).into(),
     }
+}
+
+type Shown = slint::FilterModel<ModelRc<Movie>, Box<dyn Fn(&Movie) -> bool>>;
+
+/// Vista filtrata di tutti i film: segue la ricerca e anche le locandine che arrivano dopo.
+fn shown_model(ui: &AppWindow, all: ModelRc<Movie>) -> ModelRc<Movie> {
+    let weak = ui.as_weak();
+    let filter: Box<dyn Fn(&Movie) -> bool> =
+        Box::new(move |m| weak.upgrade().is_none_or(|ui| details::matches(&m.search, &ui.get_search())));
+    ModelRc::new(Shown::new(all, filter))
 }
 
 fn find_movie(ui: &AppWindow, id: &str) -> Option<Movie> {
@@ -85,7 +96,9 @@ fn load_movies(ui: &AppWindow) {
         let _ = weak.upgrade_in_event_loop(move |ui| match items {
             Ok(items) => {
                 ui.set_status(format!("{} film", items.len()).into());
-                ui.set_movies(model(items.iter().map(to_movie).collect()));
+                let all = model(items.iter().map(to_movie).collect());
+                ui.set_shown(shown_model(&ui, all.clone()));
+                ui.set_movies(all);
             }
             Err(e) => ui.set_status(e.into()),
         });
@@ -227,6 +240,8 @@ fn main() -> Result<(), slint::PlatformError> {
         jellyfin::clear_session();
         let ui = weak.unwrap();
         ui.set_movies(ModelRc::default());
+        ui.set_shown(ModelRc::default());
+        ui.set_search(SharedString::new());
         ui.set_detail_open(false);
         ui.set_logged_in(false);
     });
@@ -322,6 +337,14 @@ fn main() -> Result<(), slint::PlatformError> {
             ui.window().set_fullscreen(false);
         } else if let Some(c) = ctl() {
             c.quit();
+        }
+    });
+
+    let weak = ui.as_weak();
+    ui.on_search_changed(move || {
+        let ui = weak.unwrap();
+        if let Some(shown) = ui.get_shown().as_any().downcast_ref::<Shown>() {
+            shown.reset();
         }
     });
 

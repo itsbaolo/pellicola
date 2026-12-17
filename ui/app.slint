@@ -8,6 +8,8 @@ export struct Movie {
     // in secondi
     position: float,
     duration: float,
+    // titolo, generi e regia, già in minuscolo e senza accenti
+    search: string,
 }
 
 export struct Fact {
@@ -379,6 +381,10 @@ export component AppWindow inherits Window {
     in property <bool> busy: false;
 
     in property <[Movie]> movies;
+    // I film che passano la ricerca (filtrati in Rust).
+    in property <[Movie]> shown;
+    in-out property <string> search;
+    callback search-changed();
     in property <string> status;
     in property <bool> playing: false;
     in-out property <bool> detail-open: false;
@@ -471,8 +477,17 @@ export component AppWindow inherits Window {
                     font-weight: 800;
                     vertical-alignment: center;
                 }
+                LineEdit {
+                    width: 300px;
+                    placeholder-text: "Cerca titolo, genere, regista";
+                    text <=> root.search;
+                    edited => { root.search-changed(); }
+                }
                 Text {
-                    text: root.status;
+                    text: root.search == "" ? root.status
+                        : root.shown.length == 0 ? "Nessun film trovato"
+                        : root.shown.length == 1 ? "1 film trovato"
+                        : root.shown.length + " film trovati";
                     color: Theme.muted;
                     vertical-alignment: center;
                     horizontal-stretch: 1;
@@ -487,7 +502,7 @@ export component AppWindow inherits Window {
                     x: 32px;
                     y: 8px;
                     width: sv.visible-width - 64px;
-                    movies: root.movies;
+                    movies: root.shown;
                     clicked(id) => { root.open-detail(id); }
                 }
             }
