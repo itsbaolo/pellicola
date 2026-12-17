@@ -479,7 +479,7 @@ export component AppWindow inherits Window {
                 }
                 LineEdit {
                     width: 300px;
-                    placeholder-text: "Cerca titolo, genere, regista";
+                    placeholder-text: "Cerca titolo, genere, regista, attore";
                     text <=> root.search;
                     edited => { root.search-changed(); }
                 }

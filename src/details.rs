@@ -159,15 +159,19 @@ pub fn fold(s: &str) -> String {
         .collect()
 }
 
-/// Testo in cui cercare: titolo, titolo originale, generi, regia e sceneggiatura.
+/// Testo in cui cercare: titolo, titolo originale, generi, regia, sceneggiatura e attori.
 pub fn search_key(item: &Item) -> String {
     // Spesso Jellyfin non ha il regista (sul server di casa mai) ma ha lo sceneggiatore, che per
-    // molti autori è la stessa persona: così "tarantino" trova i suoi film.
-    let authors = item.people.iter().filter(|p| p.kind == "Director" || p.kind == "Writer").map(|p| p.name.as_str());
+    // molti autori è la stessa persona: così "tarantino" trova i suoi film. I produttori no.
+    let people = item
+        .people
+        .iter()
+        .filter(|p| matches!(p.kind.as_str(), "Director" | "Writer" | "Actor" | "GuestStar"))
+        .map(|p| p.name.as_str());
     let parts: Vec<&str> = [item.name.as_str(), item.original_title.as_deref().unwrap_or("")]
         .into_iter()
         .chain(item.genres.iter().map(String::as_str))
-        .chain(authors)
+        .chain(people)
         .collect();
     fold(&parts.join(" "))
 }
@@ -255,7 +259,8 @@ mod tests {
         let it = film(
             r#"{"Id": "1", "Name": "La città incantata", "OriginalTitle": "Sen to Chihiro no kamikakushi",
                 "Genres": ["Animazione", "Fantasy"],
-                "People": [{"Name": "Hayao Miyazaki", "Type": "Director"}, {"Name": "Rumi Hiiragi", "Type": "Actor"}]}"#,
+                "People": [{"Name": "Hayao Miyazaki", "Type": "Director"}, {"Name": "Rumi Hiiragi", "Type": "Actor"},
+                           {"Name": "Toshio Suzuki", "Type": "Producer"}]}"#,
         );
         let key = search_key(&it);
         assert!(matches(&key, ""));
@@ -264,14 +269,16 @@ mod tests {
         assert!(matches(&key, "animazione"));
         assert!(matches(&key, "miyazaki fantasy"));
         assert!(!matches(&key, "miyazaki guerra"));
-        // gli attori non contano
-        assert!(!matches(&key, "hiiragi"));
+        assert!(matches(&key, "hiiragi"));
+        // i produttori non contano
+        assert!(!matches(&key, "suzuki"));
 
         // regista assente, come sul server di casa: si trova dallo sceneggiatore
         let senza_regia = film(
             r#"{"Id": "2", "Name": "Pulp Fiction", "Genres": ["Thriller", "Crime"],
-                "People": [{"Name": "Quentin Tarantino", "Type": "Actor"}, {"Name": "Quentin Tarantino", "Type": "Writer"}]}"#,
+                "People": [{"Name": "John Travolta", "Type": "Actor"}, {"Name": "Quentin Tarantino", "Type": "Writer"}]}"#,
         );
         assert!(matches(&search_key(&senza_regia), "tarantino crime"));
+        assert!(matches(&search_key(&senza_regia), "travolta"));
     }
 }
