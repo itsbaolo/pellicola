@@ -1,0 +1,8 @@
+# Strumenti locali
+.claude/
+CLAUDE.md
+CLAUDE.local.md
+
+
+# Rust
+/target/

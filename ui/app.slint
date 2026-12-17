@@ -1,0 +1,67 @@
+import { Button, LineEdit, VerticalBox } from "std-widgets.slint";
+
+export component AppWindow inherits Window {
+    title: "Media Client";
+    preferred-width: 900px;
+    preferred-height: 600px;
+
+    in-out property <bool> logged-in: false;
+    in-out property <string> server-url;
+    in-out property <string> username;
+    in-out property <string> password;
+    in property <string> user-name;
+    in property <string> error-text;
+    in property <bool> busy: false;
+
+    callback login();
+    callback logout();
+
+    if !root.logged-in: VerticalLayout {
+        alignment: center;
+        HorizontalLayout {
+            alignment: center;
+            VerticalBox {
+                width: 360px;
+                Text { text: "Accedi al server Jellyfin"; font-size: 20px; }
+                Text { text: "Indirizzo server"; }
+                LineEdit {
+                    text <=> root.server-url;
+                    placeholder-text: "http://192.168.1.10:8096";
+                    enabled: !root.busy;
+                }
+                Text { text: "Nome utente"; }
+                LineEdit { text <=> root.username; enabled: !root.busy; }
+                Text { text: "Password"; }
+                LineEdit {
+                    text <=> root.password;
+                    input-type: InputType.password;
+                    enabled: !root.busy;
+                    accepted => { root.login(); }
+                }
+                Button {
+                    text: root.busy ? "Connessione..." : "Accedi";
+                    primary: true;
+                    enabled: !root.busy;
+                    clicked => { root.login(); }
+                }
+                if root.error-text != "": Text {
+                    text: root.error-text;
+                    color: #d33;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+
+    if root.logged-in: VerticalLayout {
+        alignment: center;
+        HorizontalLayout {
+            alignment: center;
+            VerticalBox {
+                Text { text: "Connesso come " + root.user-name; font-size: 20px; }
+                Text { text: root.server-url; }
+                Button { text: "Esci"; clicked => { root.logout(); } }
+            }
+        }
+    }
+}
