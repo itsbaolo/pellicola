@@ -385,6 +385,16 @@ export component AppWindow inherits Window {
     in property <[Movie]> shown;
     in-out property <string> search;
     callback search-changed();
+
+    // Clic su "Pellicola": libreria completa, dall'inizio.
+    function go-home() {
+        root.detail-open = false;
+        if root.search != "" {
+            root.search = "";
+            root.search-changed();
+        }
+        sv.content-y = 0;
+    }
     in property <string> status;
     in property <bool> playing: false;
     in-out property <bool> detail-open: false;
@@ -472,10 +482,17 @@ export component AppWindow inherits Window {
                 spacing: 16px;
                 Text {
                     text: "Pellicola";
-                    color: Theme.accent;
+                    color: home-ta.has-hover ? Theme.accent-hover : Theme.accent;
                     font-size: 24px;
                     font-weight: 800;
                     vertical-alignment: center;
+                    accessible-role: button;
+                    accessible-label: "Torna alla home";
+                    accessible-action-default => { root.go-home(); }
+                    home-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.go-home(); }
+                    }
                 }
                 LineEdit {
                     width: 300px;
