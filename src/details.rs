@@ -1,6 +1,6 @@
-//! Testi della scheda del film, ricavati dai dati di Jellyfin.
+//! Testi della scheda del film e del profilo delle persone, ricavati dai dati di Jellyfin.
 
-use crate::jellyfin::{Item, MediaStream, TICKS_PER_SEC};
+use crate::jellyfin::{Item, MediaStream, Person, PersonDetails, TICKS_PER_SEC};
 
 /// "2 h 19 min"; vuoto se la durata non è nota.
 pub fn duration(ticks: Option<i64>) -> String {
@@ -179,6 +179,129 @@ pub fn search_key(item: &Item) -> String {
 /// Ogni parola cercata deve comparire: "tarantino guerra" trova i film di guerra di Tarantino.
 pub fn matches(key: &str, query: &str) -> bool {
     fold(query).split_whitespace().all(|w| key.contains(w))
+}
+
+// --- Profilo di attori, sceneggiatori e registi ---
+
+/// Data (anno, mese, giorno).
+pub type Date = (i32, u32, u32);
+
+const MONTHS: [&str; 12] = [
+    "gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre", "ottobre", "novembre",
+    "dicembre",
+];
+
+fn days_in_month(y: i32, m: u32) -> u32 {
+    match m {
+        2 if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+/// Giorno da una data di Jellyfin. Le date di nascita sono la mezzanotte locale scritta in UTC
+/// ("1963-12-17T23:00:00Z" è il 18 dicembre in Italia): dal pomeriggio in poi vale il giorno dopo.
+pub fn day(iso: &str) -> Option<Date> {
+    let num = |range: std::ops::Range<usize>| iso.get(range)?.parse::<u32>().ok();
+    let (y, m, d) = (num(0..4)? as i32, num(5..7)?, num(8..10)?);
+    if !(1..=12).contains(&m) || d == 0 || d > days_in_month(y, m) {
+        return None;
+    }
+    Some(match num(11..13) {
+        Some(h) if h >= 12 && d == days_in_month(y, m) && m == 12 => (y + 1, 1, 1),
+        Some(h) if h >= 12 && d == days_in_month(y, m) => (y, m + 1, 1),
+        Some(h) if h >= 12 => (y, m, d + 1),
+        _ => (y, m, d),
+    })
+}
+
+/// Oggi (UTC), senza dipendenze per le date: algoritmo "civil from days" di H. Hinnant.
+pub fn today() -> Date {
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let z = (secs / 86_400) as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    let y = (yoe + era * 400) as i32 + i32::from(m <= 2);
+    (y, m, d)
+}
+
+/// Anni compiuti alla data `on`.
+pub fn age(born: Date, on: Date) -> i32 {
+    on.0 - born.0 - i32::from((on.1, on.2) < (born.1, born.2))
+}
+
+/// "18 dicembre 1963"
+pub fn long_date((y, m, d): Date) -> String {
+    format!("{d} {} {y}", MONTHS[m as usize - 1])
+}
+
+/// Righe del profilo: nascita con l'età, morte, luogo di nascita.
+pub fn person_facts(p: &PersonDetails, today: Date) -> Vec<(&'static str, String)> {
+    let born = p.premiere_date.as_deref().and_then(day);
+    let died = p.end_date.as_deref().and_then(day);
+    let mut rows = Vec::new();
+    match (born, died) {
+        (Some(b), Some(d)) => {
+            rows.push(("Nascita", long_date(b)));
+            rows.push(("Morte", format!("{} (a {} anni)", long_date(d), age(b, d))));
+        }
+        (Some(b), None) => rows.push(("Nascita", format!("{} ({} anni)", long_date(b), age(b, today)))),
+        (None, Some(d)) => rows.push(("Morte", long_date(d))),
+        (None, None) => {}
+    }
+    if let Some(place) = p.production_locations.first() {
+        rows.push(("Luogo di nascita", place.clone()));
+    }
+    rows
+}
+
+/// Nome dell'attività per un tipo di Jellyfin. Si usa l'attività e non "attore/attrice"
+/// perché Jellyfin non dice il genere.
+fn activity(kind: &str) -> Option<&'static str> {
+    match kind {
+        "Director" => Some("Regia"),
+        "Writer" => Some("Sceneggiatura"),
+        "Actor" | "GuestStar" => Some("Recitazione"),
+        "Producer" => Some("Produzione"),
+        _ => None,
+    }
+}
+
+/// "Regia · Sceneggiatura · Recitazione", senza ripetizioni e in quest'ordine.
+pub fn roles<'a>(kinds: impl IntoIterator<Item = &'a str>) -> String {
+    let found: Vec<&str> = kinds.into_iter().filter_map(activity).collect();
+    ["Regia", "Sceneggiatura", "Recitazione", "Produzione"]
+        .into_iter()
+        .filter(|a| found.contains(a))
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+/// Cosa fa la persona in un film: il personaggio per chi recita, altrimenti l'attività.
+pub fn credit(p: &Person) -> String {
+    match p.role.as_deref().filter(|r| !r.is_empty()) {
+        Some(role) if p.kind == "Actor" || p.kind == "GuestStar" => role.into(),
+        _ => activity(&p.kind).unwrap_or("").into(),
+    }
+}
+
+/// Pagina Wikipedia: dall'identificativo IMDb tramite Wikidata (italiana, se no inglese),
+/// altrimenti una ricerca per nome su Wikipedia in italiano.
+pub fn wikipedia(p: &PersonDetails) -> String {
+    let url = match p.provider_ids.get("Imdb").filter(|id| id.starts_with("nm")) {
+        Some(imdb) => reqwest::Url::parse_with_params(
+            &format!("https://hub.toolforge.org/P345:{imdb}"),
+            [("site", "wikipedia"), ("lang", "it,en")],
+        ),
+        None => reqwest::Url::parse_with_params("https://it.wikipedia.org/w/index.php", [("search", p.name.as_str())]),
+    };
+    url.map(|u| u.to_string()).unwrap_or_default()
 }
 
 #[cfg(test)]
