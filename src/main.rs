@@ -98,6 +98,7 @@ fn load_movies(ui: &AppWindow) {
         let _ = weak.upgrade_in_event_loop(move |ui| match items {
             Ok(items) => {
                 ui.set_status(format!("{} film", items.len()).into());
+                PEOPLE.set(index_people(&items));
                 let all = model(items.iter().map(to_movie).collect());
                 ui.set_shown(shown_model(&ui, all.clone()));
                 ui.set_movies(all);
@@ -176,9 +177,67 @@ fn open_detail(ui: &AppWindow, id: &str) {
     });
 }
 
+/// Persona che compare nei film della libreria, per la ricerca.
+struct Known {
+    person: jellyfin::Person,
+    /// nome in minuscolo e senza accenti
+    key: String,
+    films: usize,
+    kinds: Vec<String>,
+}
+
 thread_local! {
     /// Foto delle persone già scaricate (thread dell'interfaccia): la ricerca le richiede a ogni tasto.
     static PHOTOS: RefCell<HashMap<String, slint::Image>> = RefCell::default();
+    /// Registi, sceneggiatori e attori dei film della libreria.
+    static PEOPLE: RefCell<Vec<Known>> = RefCell::default();
+}
+
+fn index_people(items: &[jellyfin::Item]) -> Vec<Known> {
+    let mut by_id: HashMap<&str, Known> = HashMap::new();
+    for it in items {
+        let mut counted = HashSet::new();
+        for p in it.people.iter().filter(|p| !p.id.is_empty()) {
+            if !matches!(p.kind.as_str(), "Director" | "Writer" | "Actor" | "GuestStar") {
+                continue;
+            }
+            let k = by_id.entry(&p.id).or_insert_with(|| Known {
+                person: p.clone(),
+                key: details::fold(&p.name),
+                films: 0,
+                kinds: Vec::new(),
+            });
+            if counted.insert(p.id.as_str()) {
+                k.films += 1;
+            }
+            if !k.kinds.contains(&p.kind) {
+                k.kinds.push(p.kind.clone());
+            }
+        }
+    }
+    by_id.into_values().collect()
+}
+
+/// Persone il cui nome contiene tutte le parole cercate, prima chi ha più film sul server.
+fn search_people(ui: &AppWindow) {
+    let query = ui.get_search();
+    // Con una o due lettere comparirebbero centinaia di nomi.
+    if query.trim().chars().count() < 3 {
+        ui.set_people(ModelRc::default());
+        return;
+    }
+    let found: Vec<jellyfin::Person> = PEOPLE.with_borrow(|all| {
+        let mut hits: Vec<&Known> = all.iter().filter(|k| details::matches(&k.key, &query)).collect();
+        hits.sort_by(|a, b| b.films.cmp(&a.films).then_with(|| a.key.cmp(&b.key)));
+        hits.truncate(12);
+        let cards = hits.iter().map(|k| PersonCard {
+            credit: format!("{} · {} film", details::roles(k.kinds.iter().map(String::as_str)), k.films).into(),
+            ..to_card(&k.person)
+        });
+        ui.set_people(model(cards.collect()));
+        hits.iter().map(|k| k.person.clone()).collect()
+    });
+    load_photos(ui, &found.iter().collect::<Vec<_>>());
 }
 
 fn to_card(p: &jellyfin::Person) -> PersonCard {
@@ -200,11 +259,12 @@ fn cast(it: &jellyfin::Item) -> Vec<&jellyfin::Person> {
 
 /// Mette la foto nelle card di quella persona, ovunque siano mostrate.
 fn apply_photo(ui: &AppWindow, id: &str, photo: &slint::Image) {
-    let model = ui.get_detail().people;
-    for i in 0..model.row_count() {
-        if let Some(mut c) = model.row_data(i).filter(|c| c.id == id) {
-            c.photo = photo.clone();
-            model.set_row_data(i, c);
+    for model in [ui.get_detail().people, ui.get_people()] {
+        for i in 0..model.row_count() {
+            if let Some(mut c) = model.row_data(i).filter(|c| c.id == id) {
+                c.photo = photo.clone();
+                model.set_row_data(i, c);
+            }
         }
     }
 }
@@ -239,7 +299,7 @@ fn load_photos(ui: &AppWindow, people: &[&jellyfin::Person]) {
 /// Apre il profilo di una persona: subito nome e foto della card, poi il resto dal server.
 fn open_person(ui: &AppWindow, id: &str) {
     let Some(s) = jellyfin::load_session() else { return };
-    let card = ui.get_detail().people.iter().find(|c| c.id == id).unwrap_or_default();
+    let card = ui.get_detail().people.iter().chain(ui.get_people().iter()).find(|c| c.id == id).unwrap_or_default();
     ui.set_profile(Profile { id: id.into(), name: card.name, photo: card.photo, loading: true, ..Default::default() });
     ui.set_profile_movies(ModelRc::default());
     ui.set_notice("".into());
@@ -357,6 +417,8 @@ fn main() -> Result<(), slint::PlatformError> {
         let ui = weak.unwrap();
         ui.set_movies(ModelRc::default());
         ui.set_shown(ModelRc::default());
+        ui.set_people(ModelRc::default());
+        PEOPLE.set(Vec::new());
         ui.set_search(SharedString::new());
         ui.set_detail_open(false);
         ui.set_person_open(false);
@@ -466,6 +528,7 @@ fn main() -> Result<(), slint::PlatformError> {
         if let Some(shown) = ui.get_shown().as_any().downcast_ref::<Shown>() {
             shown.reset();
         }
+        search_people(&ui);
     });
 
     // Pulsante Indietro del player: si torna alla libreria, non alla scheda.

@@ -143,7 +143,7 @@ pub struct Named {
     pub name: String,
 }
 
-#[derive(Deserialize, Debug, PartialEq)]
+#[derive(Deserialize, Debug, PartialEq, Clone)]
 #[serde(rename_all = "PascalCase")]
 pub struct Person {
     #[serde(default)]

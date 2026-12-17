@@ -624,6 +624,8 @@ export component AppWindow inherits Window {
     in-out property <bool> person-open: false;
     // Film da riaprire con Indietro dal profilo (vuoto se il profilo viene dalla ricerca).
     in property <string> person-return;
+    // Persone che corrispondono alla ricerca.
+    in property <[PersonCard]> people;
     in property <Profile> profile;
     in property <[Movie]> profile-movies;
     callback open-person(string);
@@ -741,13 +743,23 @@ export component AppWindow inherits Window {
                 PillButton { text: "Esci"; clicked => { root.logout(); } }
             }
             sv := ScrollView {
-                content-height: grid.height + 40px;
-                grid := MovieGrid {
+                content-height: lib.preferred-height + 40px;
+                lib := VerticalLayout {
                     x: 32px;
                     y: 8px;
                     width: sv.visible-width - 64px;
-                    movies: root.shown;
-                    clicked(id) => { root.open-detail(id); }
+                    spacing: 16px;
+                    // Durante la ricerca: prima le persone, poi i film.
+                    if root.people.length > 0: SectionTitle { text: "Persone"; }
+                    if root.people.length > 0: PersonGrid {
+                        people: root.people;
+                        clicked(id) => { root.open-person(id); }
+                    }
+                    if root.people.length > 0 && root.shown.length > 0: SectionTitle { text: "Film"; }
+                    MovieGrid {
+                        movies: root.shown;
+                        clicked(id) => { root.open-detail(id); }
+                    }
                 }
             }
         }
