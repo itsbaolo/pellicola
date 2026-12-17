@@ -125,8 +125,13 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.set_logged_in(false);
     });
 
-    // Riproduzione in corso: serve per fermarla con Esc o alla chiusura della finestra.
-    let current: Rc<RefCell<Option<(player::Quit, std::thread::JoinHandle<()>)>>> = Default::default();
+    // Riproduzione in corso: serve per inoltrare l'input a mpv e fermarlo (Esc o chiusura finestra).
+    type Current = Rc<RefCell<Option<(player::Control, std::thread::JoinHandle<()>)>>>;
+    let current: Current = Default::default();
+    let control = {
+        let cur = current.clone();
+        move || cur.borrow().as_ref().map(|(c, _)| c.clone())
+    };
 
     let weak = ui.as_weak();
     let cur = current.clone();
@@ -147,20 +152,24 @@ fn main() -> Result<(), slint::PlatformError> {
             Err(e) => return ui.set_status(e.into()),
         };
         ui.set_playing(true);
-        let quit = player.quit_handle();
+        let control = player.control();
         let id = m.id.to_string();
         let weak = ui.as_weak();
         let thread = std::thread::spawn(move || {
             let dev = jellyfin::device_id();
             let ticks = |secs: f64| (secs * TICKS_PER_SEC) as i64;
-            let _ = jellyfin::report_playback(&s, &dev, &id, ticks(start), false);
-            let result = player.wait();
+            let _ = jellyfin::report_playback(&s, &dev, &id, ticks(start), "");
+            // Avanzamento periodico: se il programma si chiude male la posizione non va persa.
+            let result = player.wait(|pos| {
+                let _ = jellyfin::report_playback(&s, &dev, &id, ticks(pos), "/Progress");
+            });
             // Se il film non parte non si tocca il punto di ripresa salvato.
             let pos = *result.as_ref().unwrap_or(&start);
-            let saved = jellyfin::report_playback(&s, &dev, &id, ticks(pos), true)
+            let saved = jellyfin::report_playback(&s, &dev, &id, ticks(pos), "/Stopped")
                 .and_then(|_| jellyfin::item(&s, &dev, &id));
             let _ = weak.upgrade_in_event_loop(move |ui| {
                 ui.set_playing(false);
+                ui.window().set_fullscreen(false);
                 match (result, saved) {
                     (Err(e), _) => ui.set_status(e.into()),
                     (Ok(_), Err(e)) => ui.set_status(format!("Punto di ripresa non salvato: {e}").into()),
@@ -174,20 +183,59 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
             });
         });
-        *cur.borrow_mut() = Some((quit, thread));
+        *cur.borrow_mut() = Some((control, thread));
     });
 
-    let cur = current.clone();
+    // Esc: prima esce dallo schermo intero, poi chiude il film.
+    let weak = ui.as_weak();
+    let ctl = control.clone();
     ui.on_stop(move || {
-        if let Some((q, _)) = &*cur.borrow() {
-            q.quit();
+        let ui = weak.unwrap();
+        if ui.window().is_fullscreen() {
+            ui.window().set_fullscreen(false);
+        } else if let Some(c) = ctl() {
+            c.quit();
+        }
+    });
+
+    let weak = ui.as_weak();
+    ui.on_toggle_fullscreen(move || {
+        let w = weak.unwrap();
+        w.window().set_fullscreen(!w.window().is_fullscreen());
+    });
+
+    let ctl = control.clone();
+    ui.on_mpv_key(move |text, ctrl, alt, shift| {
+        match (ctl(), player::key_name(&text, ctrl, alt, shift)) {
+            (Some(c), Some(key)) => {
+                c.command(&["keypress", &key]);
+                true
+            }
+            _ => false,
+        }
+    });
+
+    // mpv vuole pixel fisici, Slint dà pixel logici.
+    let weak = ui.as_weak();
+    let ctl = control.clone();
+    ui.on_mpv_mouse(move |x, y| {
+        if let Some(c) = ctl() {
+            let scale = weak.unwrap().window().scale_factor();
+            c.command(&["mouse", &((x * scale) as i32).to_string(), &((y * scale) as i32).to_string()]);
+        }
+    });
+
+    let ctl = control.clone();
+    ui.on_mpv_input(move |cmd, key| {
+        if let Some(c) = ctl() {
+            c.command(&[&cmd, &key]);
         }
     });
 
     let result = ui.run();
     // Chiusura durante un film: si ferma mpv e si aspetta il salvataggio del punto di ripresa.
-    if let Some((q, thread)) = current.take() {
-        q.quit();
+    if let Some((c, thread)) = current.take() {
+        c.quit();
         let _ = thread.join();
     }
     result

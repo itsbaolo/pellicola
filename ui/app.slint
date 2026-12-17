@@ -31,6 +31,12 @@ export component AppWindow inherits Window {
     callback logout();
     callback play(int);
     callback stop();
+    callback toggle-fullscreen();
+    // (testo, ctrl, alt, maiusc) -> tasto gestito da mpv
+    callback mpv-key(string, bool, bool, bool) -> bool;
+    callback mpv-mouse(length, length);
+    // (comando, tasto), es. ("keydown", "MBTN_LEFT")
+    callback mpv-input(string, string);
 
     if !root.logged-in: VerticalLayout {
         alignment: center;
@@ -123,7 +129,8 @@ export component AppWindow inherits Window {
         }
     }
 
-    // Durante la riproduzione il video di mpv copre la finestra; Esc la interrompe.
+    // Durante la riproduzione il video di mpv copre la finestra ma non riceve input:
+    // tastiera e mouse arrivano qui e vengono girati a mpv.
     if root.playing: Rectangle {
         background: black;
         FocusScope {
@@ -133,7 +140,30 @@ export component AppWindow inherits Window {
                     root.stop();
                     return accept;
                 }
-                reject
+                if e.text == "f" || e.text == "F" {
+                    root.toggle-fullscreen();
+                    return accept;
+                }
+                root.mpv-key(e.text, e.modifiers.control, e.modifiers.alt, e.modifiers.shift) ? accept : reject
+            }
+
+            TouchArea {
+                changed mouse-x => { root.mpv-mouse(self.mouse-x, self.mouse-y); }
+                changed mouse-y => { root.mpv-mouse(self.mouse-x, self.mouse-y); }
+                pointer-event(e) => {
+                    if e.kind != PointerEventKind.down && e.kind != PointerEventKind.up {
+                        return;
+                    }
+                    root.mpv-input(
+                        e.kind == PointerEventKind.down ? "keydown" : "keyup",
+                        e.button == PointerEventButton.left ? "MBTN_LEFT"
+                            : e.button == PointerEventButton.right ? "MBTN_RIGHT" : "MBTN_MID");
+                }
+                double-clicked => { root.toggle-fullscreen(); }
+                scroll-event(e) => {
+                    root.mpv-input("keypress", e.delta-y > 0 ? "WHEEL_UP" : "WHEEL_DOWN");
+                    accept
+                }
             }
         }
     }

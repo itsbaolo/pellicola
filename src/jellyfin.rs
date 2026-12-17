@@ -173,9 +173,9 @@ pub fn stream_url(s: &Session, id: &str) -> String {
     format!("{}/Videos/{id}/stream?static=true", s.server_url)
 }
 
-/// Avvisa il server dell'inizio o della fine della riproduzione; alla fine salva il punto raggiunto.
-pub fn report_playback(s: &Session, device_id: &str, id: &str, ticks: i64, stopped: bool) -> Result<(), String> {
-    let path = if stopped { "/Sessions/Playing/Stopped" } else { "/Sessions/Playing" };
+/// Avvisa il server di inizio (`""`), avanzamento (`"/Progress"`) o fine (`"/Stopped"`) della riproduzione.
+pub fn report_playback(s: &Session, device_id: &str, id: &str, ticks: i64, event: &str) -> Result<(), String> {
+    let path = format!("/Sessions/Playing{event}");
     let resp = http_client()?
         .post(format!("{}{path}", s.server_url))
         .header("Authorization", auth_header(device_id, Some(&s.token)))
@@ -346,7 +346,7 @@ mod tests {
     #[test]
     fn fine_riproduzione() {
         let (url, server) = fake_server("204 No Content", "");
-        report_playback(&sessione(url), "dev1", "m1", 1234, true).unwrap();
+        report_playback(&sessione(url), "dev1", "m1", 1234, "/Stopped").unwrap();
         let req = server.join().unwrap();
         assert!(req.starts_with("POST /Sessions/Playing/Stopped"));
         assert!(req.contains(r#""ItemId":"m1""#));

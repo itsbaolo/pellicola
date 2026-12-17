@@ -64,7 +64,7 @@ fn cstr(s: &str) -> CString {
 
 #[derive(Clone, Copy)]
 struct Handle(RawHandle);
-// Le funzioni di libmpv sono thread-safe; il Mutex in Quit evita l'uso dopo la distruzione.
+// Le funzioni di libmpv sono thread-safe; il Mutex in Control evita l'uso dopo la distruzione.
 unsafe impl Send for Handle {}
 
 fn command(lib: &Lib, h: RawHandle, args: &[&str]) -> c_int {
@@ -74,22 +74,27 @@ fn command(lib: &Lib, h: RawHandle, args: &[&str]) -> c_int {
     unsafe { (lib.command)(h, ptrs.as_ptr()) }
 }
 
-/// Permette di chiudere il player da un altro thread (es. alla chiusura della finestra).
+/// Comandi al player da altri thread (input dalla finestra, chiusura). Dopo la fine non fa nulla.
 #[derive(Clone)]
-pub struct Quit(Arc<Mutex<Option<Handle>>>);
+pub struct Control(Arc<Mutex<Option<Handle>>>);
 
-impl Quit {
-    pub fn quit(&self) {
+impl Control {
+    pub fn command(&self, args: &[&str]) {
         if let (Some(h), Ok(lib)) = (*self.0.lock().unwrap(), lib()) {
-            command(lib, h.0, &["quit"]);
+            command(lib, h.0, args);
         }
+    }
+
+    pub fn quit(&self) {
+        self.command(&["quit"]);
     }
 }
 
 pub struct Player {
     lib: &'static Lib,
     h: Handle,
-    quit: Quit,
+    start: f64,
+    control: Control,
 }
 
 /// Avvia la riproduzione dentro la finestra `wid` (HWND), partendo da `start` secondi.
@@ -104,10 +109,10 @@ pub fn start(url: &str, auth_header: &str, start: f64, wid: isize) -> Result<Pla
         ("start", format!("{start:.1}")),
         ("http-header-fields", auth_header.to_string()),
         ("hwdec", "auto-safe".into()),
-        // libmpv di default disattiva controlli e scorciatoie da tastiera
+        // libmpv di default disattiva controlli e scorciatoie. Con `wid` mpv lascia passare
+        // mouse e tastiera alla finestra padre: li inoltra Slint con Control::command.
         ("osc", "yes".into()),
         ("input-default-bindings", "yes".into()),
-        ("input-vo-keyboard", "yes".into()),
         ("force-window", "yes".into()),
     ];
     for (k, v) in &options {
@@ -117,22 +122,66 @@ pub fn start(url: &str, auth_header: &str, start: f64, wid: isize) -> Result<Pla
         unsafe { (lib.terminate_destroy)(h) };
         return Err("Impossibile avviare mpv".into());
     }
-    // Esc di solito esce dallo schermo intero: qui chiude il film. Ignorato se mpv è troppo vecchio.
-    command(lib, h, &["keybind", "ESC", "quit"]);
+    // Il doppio clic mette a schermo intero la finestra Slint, non mpv.
+    command(lib, h, &["keybind", "MBTN_LEFT_DBL", "ignore"]);
     command(lib, h, &["loadfile", url]);
-    Ok(Player { lib, h: Handle(h), quit: Quit(Arc::new(Mutex::new(Some(Handle(h))))) })
+    Ok(Player { lib, h: Handle(h), start, control: Control(Arc::new(Mutex::new(Some(Handle(h))))) })
+}
+
+/// Nome mpv di un tasto ricevuto da Slint, con i modificatori (es. "ctrl+LEFT").
+pub fn key_name(text: &str, ctrl: bool, alt: bool, shift: bool) -> Option<String> {
+    use slint::platform::Key;
+    let c = text.chars().next()?;
+    let special = [
+        (Key::LeftArrow, "LEFT"),
+        (Key::RightArrow, "RIGHT"),
+        (Key::UpArrow, "UP"),
+        (Key::DownArrow, "DOWN"),
+        (Key::Return, "ENTER"),
+        (Key::Space, "SPACE"),
+        (Key::Backspace, "BS"),
+        (Key::Tab, "TAB"),
+        (Key::Home, "HOME"),
+        (Key::End, "END"),
+        (Key::PageUp, "PGUP"),
+        (Key::PageDown, "PGDWN"),
+        (Key::Delete, "DEL"),
+    ];
+    let (name, is_special) = match special.iter().find(|(k, _)| char::from(*k) == c) {
+        Some((_, n)) => (n.to_string(), true),
+        // '#' in mpv apre un commento: il tasto si chiama SHARP
+        None if c == '#' => ("SHARP".into(), false),
+        // altri tasti speciali di Slint (F1, Shift da solo...) stanno nell'area privata Unicode
+        None if ('\u{F700}'..='\u{F8FF}').contains(&c) || c.is_control() => return None,
+        None => (text.to_string(), false),
+    };
+    // Per i caratteri normali Maiusc è già nel testo ("F" invece di "f")
+    let shift = shift && is_special;
+    let mods: String = [(ctrl, "ctrl+"), (alt, "alt+"), (shift, "shift+")]
+        .iter()
+        .filter(|(on, _)| *on)
+        .map(|(_, m)| *m)
+        .collect();
+    Some(mods + &name)
 }
 
 impl Player {
-    pub fn quit_handle(&self) -> Quit {
-        self.quit.clone()
+    pub fn control(&self) -> Control {
+        self.control.clone()
     }
 
     /// Attende la fine della riproduzione e restituisce l'ultima posizione in secondi.
-    pub fn wait(self) -> Result<f64, String> {
+    /// `progress` riceve la posizione ogni 10 secondi.
+    pub fn wait(self, mut progress: impl FnMut(f64)) -> Result<f64, String> {
         let (lib, h) = (self.lib, self.h.0);
-        let mut pos = 0.0;
+        // Se si chiude prima che il video parta, resta il punto di partenza.
+        let mut pos = self.start;
+        let mut last_report = std::time::Instant::now();
         let result = loop {
+            if last_report.elapsed().as_secs() >= 10 {
+                progress(pos);
+                last_report = std::time::Instant::now();
+            }
             let ev = unsafe { &*(lib.wait_event)(h, 1.0) };
             match ev.id {
                 EVENT_SHUTDOWN => break Ok(pos),
@@ -152,8 +201,26 @@ impl Player {
                 pos = t;
             }
         };
-        self.quit.0.lock().unwrap().take();
+        self.control.0.lock().unwrap().take();
         unsafe { (lib.terminate_destroy)(h) };
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::key_name;
+    use slint::platform::Key;
+
+    #[test]
+    fn nomi_dei_tasti() {
+        let k = |key: Key| char::from(key).to_string();
+        assert_eq!(key_name(&k(Key::RightArrow), false, false, false).as_deref(), Some("RIGHT"));
+        assert_eq!(key_name(&k(Key::LeftArrow), true, false, true).as_deref(), Some("ctrl+shift+LEFT"));
+        assert_eq!(key_name(&k(Key::Space), false, false, false).as_deref(), Some("SPACE"));
+        assert_eq!(key_name("F", false, false, true).as_deref(), Some("F"));
+        assert_eq!(key_name("#", false, false, true).as_deref(), Some("SHARP"));
+        assert_eq!(key_name(&k(Key::F1), false, false, false), None);
+        assert_eq!(key_name("", false, false, false), None);
     }
 }
