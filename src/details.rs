@@ -142,6 +142,39 @@ pub fn trailer(item: &Item) -> (String, bool) {
     }
 }
 
+/// Minuscole e senza accenti, così "citta" trova "Città" e "RAGAZZO" trova "ragazzo".
+pub fn fold(s: &str) -> String {
+    s.chars()
+        .flat_map(char::to_lowercase)
+        .map(|c| match c {
+            'à' | 'á' | 'â' | 'ä' | 'ã' | 'å' => 'a',
+            'è' | 'é' | 'ê' | 'ë' => 'e',
+            'ì' | 'í' | 'î' | 'ï' => 'i',
+            'ò' | 'ó' | 'ô' | 'ö' | 'õ' => 'o',
+            'ù' | 'ú' | 'û' | 'ü' => 'u',
+            'ñ' => 'n',
+            'ç' => 'c',
+            c => c,
+        })
+        .collect()
+}
+
+/// Testo in cui cercare: titolo, titolo originale, generi e regia.
+pub fn search_key(item: &Item) -> String {
+    let directors = item.people.iter().filter(|p| p.kind == "Director").map(|p| p.name.as_str());
+    let parts: Vec<&str> = [item.name.as_str(), item.original_title.as_deref().unwrap_or("")]
+        .into_iter()
+        .chain(item.genres.iter().map(String::as_str))
+        .chain(directors)
+        .collect();
+    fold(&parts.join(" "))
+}
+
+/// Ogni parola cercata deve comparire: "tarantino guerra" trova i film di guerra di Tarantino.
+pub fn matches(key: &str, query: &str) -> bool {
+    fold(query).split_whitespace().all(|w| key.contains(w))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

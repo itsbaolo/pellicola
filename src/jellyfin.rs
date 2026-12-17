@@ -115,7 +115,10 @@ pub struct Item {
     pub production_year: Option<i32>,
     pub run_time_ticks: Option<i64>,
     pub user_data: Option<UserData>,
-    // I campi qui sotto arrivano solo nella richiesta del singolo film.
+    // Elenco e singolo film: servono anche alla ricerca.
+    pub original_title: Option<String>,
+    // I campi qui sotto arrivano solo nella richiesta del singolo film (generi e persone anche
+    // nell'elenco, per la ricerca).
     pub overview: Option<String>,
     #[serde(default)]
     pub taglines: Vec<String>,
@@ -216,7 +219,8 @@ pub fn movies(s: &Session, device_id: &str) -> Result<Vec<Item>, String> {
     let path = format!(
         // Senza CollapseBoxSetItems=false, se l'utente "raggruppa i film in collezioni"
         // al posto dei film arrivano le raccolte, che non si possono riprodurre.
-        "/Users/{}/Items?IncludeItemTypes=Movie&Recursive=true&SortBy=SortName&CollapseBoxSetItems=false",
+        "/Users/{}/Items?IncludeItemTypes=Movie&Recursive=true&SortBy=SortName&CollapseBoxSetItems=false\
+         &Fields=OriginalTitle,Genres,People",
         s.user_id
     );
     let r: ItemsResponse = get(s, device_id, &path)?.json().map_err(|e| format!("Risposta non valida: {e}"))?;
