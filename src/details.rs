@@ -404,4 +404,60 @@ mod tests {
         assert!(matches(&search_key(&senza_regia), "tarantino crime"));
         assert!(matches(&search_key(&senza_regia), "travolta"));
     }
+
+    #[test]
+    fn date_di_nascita() {
+        // mezzanotte italiana scritta in UTC: è il giorno dopo
+        assert_eq!(day("1963-12-17T23:00:00.0000000Z"), Some((1963, 12, 18)));
+        assert_eq!(day("1980-06-30T22:00:00.0000000Z"), Some((1980, 7, 1)));
+        assert_eq!(day("1999-12-31T23:00:00.0000000Z"), Some((2000, 1, 1)));
+        assert_eq!(day("2000-02-28T23:00:00Z"), Some((2000, 2, 29)));
+        assert_eq!(day("1950-03-05T00:00:00.0000000Z"), Some((1950, 3, 5)));
+        assert_eq!(day("1950-03-05"), Some((1950, 3, 5)));
+        assert_eq!(day("non è una data"), None);
+        assert_eq!(day("1950-13-05"), None);
+        assert_eq!(long_date((1963, 12, 18)), "18 dicembre 1963");
+        assert_eq!(age((1963, 12, 18), (2026, 12, 17)), 62);
+        assert_eq!(age((1963, 12, 18), (2026, 12, 18)), 63);
+        // oggi è dopo il giorno in cui è stato scritto questo test
+        assert!(today() >= (2026, 12, 17));
+    }
+
+    #[test]
+    fn righe_del_profilo() {
+        let vivo = PersonDetails {
+            premiere_date: Some("1963-12-17T23:00:00.0000000Z".into()),
+            production_locations: vec!["Shawnee, Oklahoma, USA".into()],
+            ..Default::default()
+        };
+        assert_eq!(
+            person_facts(&vivo, (2026, 12, 17)),
+            [("Nascita", "18 dicembre 1963 (62 anni)".to_string()), ("Luogo di nascita", "Shawnee, Oklahoma, USA".into())]
+        );
+        let morto = PersonDetails {
+            premiere_date: Some("1925-03-25T23:00:00Z".into()),
+            end_date: Some("1979-10-05T23:00:00Z".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            person_facts(&morto, (2026, 12, 17)),
+            [("Nascita", "26 marzo 1925".to_string()), ("Morte", "6 ottobre 1979 (a 54 anni)".into())]
+        );
+        assert!(person_facts(&PersonDetails::default(), (2026, 12, 17)).is_empty());
+    }
+
+    #[test]
+    fn ruoli_e_wikipedia() {
+        assert_eq!(roles(["Actor", "Writer", "Actor", "Producer"]), "Sceneggiatura · Recitazione · Produzione");
+        assert_eq!(roles(["Composer"]), "");
+        let attore = Person { id: "p1".into(), name: "Brad Pitt".into(), role: Some("Tyler Durden".into()), primary_image_tag: None, kind: "Actor".into() };
+        assert_eq!(credit(&attore), "Tyler Durden");
+        let autore = Person { kind: "Writer".into(), role: Some("Screenplay".into()), ..attore };
+        assert_eq!(credit(&autore), "Sceneggiatura");
+
+        let mut p = PersonDetails { name: "Brad Pitt".into(), ..Default::default() };
+        assert_eq!(wikipedia(&p), "https://it.wikipedia.org/w/index.php?search=Brad+Pitt");
+        p.provider_ids.insert("Imdb".into(), "nm0000093".into());
+        assert_eq!(wikipedia(&p), "https://hub.toolforge.org/P345:nm0000093?site=wikipedia&lang=it%2Cen");
+    }
 }
