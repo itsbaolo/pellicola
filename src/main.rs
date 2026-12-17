@@ -8,6 +8,7 @@ mod player;
 use jellyfin::TICKS_PER_SEC;
 use slint::{Model, ModelRc, Rgb8Pixel, SharedPixelBuffer, SharedString, VecModel};
 use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 slint::include_modules!();
@@ -81,6 +82,7 @@ fn fill_detail(d: &mut Detail, it: &jellyfin::Item) {
     d.trailer_url = trailer_url.into();
     d.trailer_search = trailer_search;
     d.facts = model(details::facts(it).into_iter().map(|(label, value)| Fact { label: label.into(), value: value.into() }).collect());
+    d.people = model(cast(it).into_iter().map(to_card).collect());
     d.loading = false;
 }
 
@@ -147,8 +149,8 @@ fn open_detail(ui: &AppWindow, id: &str) {
             if d.id != id.as_str() {
                 return;
             }
-            match item {
-                Ok(it) => fill_detail(&mut d, &it),
+            match &item {
+                Ok(it) => fill_detail(&mut d, it),
                 Err(e) => {
                     d.loading = false;
                     ui.set_notice(e.into());
@@ -161,6 +163,9 @@ fn open_detail(ui: &AppWindow, id: &str) {
                 d.backdrop = slint::Image::from_rgb8(b);
             }
             ui.set_detail(d);
+            if let Ok(it) = &item {
+                load_photos(&ui, &cast(it));
+            }
             // Le locandine dei simili si prendono dalla griglia, già scaricate.
             let similar: Vec<Movie> = similar
                 .iter()
@@ -171,11 +176,122 @@ fn open_detail(ui: &AppWindow, id: &str) {
     });
 }
 
-/// Apre il trailer nel browser. L'indirizzo arriva dai metadati del server: si accetta solo https.
+thread_local! {
+    /// Foto delle persone già scaricate (thread dell'interfaccia): la ricerca le richiede a ogni tasto.
+    static PHOTOS: RefCell<HashMap<String, slint::Image>> = RefCell::default();
+}
+
+fn to_card(p: &jellyfin::Person) -> PersonCard {
+    PersonCard {
+        id: p.id.as_str().into(),
+        name: p.name.as_str().into(),
+        credit: details::credit(p).into(),
+        photo: Default::default(),
+    }
+}
+
+/// Regia e sceneggiatura, poi il cast principale; ognuno una volta sola.
+fn cast(it: &jellyfin::Item) -> Vec<&jellyfin::Person> {
+    let authors = it.people.iter().filter(|p| p.kind == "Director" || p.kind == "Writer");
+    let actors = it.people.iter().filter(|p| p.kind == "Actor" || p.kind == "GuestStar").take(12);
+    let mut seen = HashSet::new();
+    authors.chain(actors).filter(|p| !p.id.is_empty() && seen.insert(p.id.as_str())).collect()
+}
+
+/// Mette la foto nelle card di quella persona, ovunque siano mostrate.
+fn apply_photo(ui: &AppWindow, id: &str, photo: &slint::Image) {
+    let model = ui.get_detail().people;
+    for i in 0..model.row_count() {
+        if let Some(mut c) = model.row_data(i).filter(|c| c.id == id) {
+            c.photo = photo.clone();
+            model.set_row_data(i, c);
+        }
+    }
+}
+
+/// Foto delle persone: dalla memoria se già scaricate, altrimenti dal server in un thread.
+fn load_photos(ui: &AppWindow, people: &[&jellyfin::Person]) {
+    let Some(s) = jellyfin::load_session() else { return };
+    let mut missing = Vec::new();
+    for p in people.iter().filter(|p| p.primary_image_tag.is_some()) {
+        match PHOTOS.with_borrow(|c| c.get(&p.id).cloned()) {
+            Some(img) => apply_photo(ui, &p.id, &img),
+            None => missing.push(p.id.clone()),
+        }
+    }
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let dev = jellyfin::device_id();
+        for id in missing {
+            let Some(buf) = jellyfin::image(&s, &dev, &id, "Primary", 260).ok().and_then(|b| decode(&b)) else { continue };
+            let sent = weak.upgrade_in_event_loop(move |ui| {
+                let img = slint::Image::from_rgb8(buf);
+                apply_photo(&ui, &id, &img);
+                PHOTOS.with_borrow_mut(|c| c.insert(id, img));
+            });
+            if sent.is_err() {
+                break; // finestra chiusa
+            }
+        }
+    });
+}
+
+/// Apre il profilo di una persona: subito nome e foto della card, poi il resto dal server.
+fn open_person(ui: &AppWindow, id: &str) {
+    let Some(s) = jellyfin::load_session() else { return };
+    let card = ui.get_detail().people.iter().find(|c| c.id == id).unwrap_or_default();
+    ui.set_profile(Profile { id: id.into(), name: card.name, photo: card.photo, loading: true, ..Default::default() });
+    ui.set_profile_movies(ModelRc::default());
+    ui.set_notice("".into());
+    ui.set_person_return(if ui.get_detail_open() { ui.get_detail().id } else { SharedString::new() });
+    ui.set_detail_open(false);
+    ui.set_person_open(true);
+
+    let id = id.to_string();
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let dev = jellyfin::device_id();
+        let person = jellyfin::person(&s, &dev, &id);
+        let movies = jellyfin::person_movies(&s, &dev, &id).unwrap_or_default();
+        let photo = jellyfin::image(&s, &dev, &id, "Primary", 460).ok().and_then(|b| decode(&b));
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            // Nel frattempo si è aperta un'altra persona.
+            let mut p = ui.get_profile();
+            if p.id != id.as_str() {
+                return;
+            }
+            p.loading = false;
+            match person {
+                Ok(d) => {
+                    let kinds = movies.iter().flat_map(|m| &m.people).filter(|x| x.id == id).map(|x| x.kind.as_str());
+                    p.roles = details::roles(kinds).into();
+                    p.name = d.name.as_str().into();
+                    p.overview = d.overview.clone().unwrap_or_default().into();
+                    p.wikipedia = details::wikipedia(&d).into();
+                    let facts = details::person_facts(&d, details::today());
+                    p.facts = model(facts.into_iter().map(|(label, value)| Fact { label: label.into(), value: value.into() }).collect());
+                }
+                Err(e) => ui.set_notice(e.into()),
+            }
+            if let Some(buf) = photo {
+                p.photo = slint::Image::from_rgb8(buf);
+            }
+            ui.set_profile(p);
+            // Le locandine si prendono dalla griglia, già scaricate.
+            let movies: Vec<Movie> = movies
+                .iter()
+                .map(|it| Movie { poster: find_movie(&ui, &it.id).map(|m| m.poster).unwrap_or_default(), ..to_movie(it) })
+                .collect();
+            ui.set_profile_movies(model(movies));
+        });
+    });
+}
+
+/// Apre trailer e Wikipedia nel browser. L'indirizzo arriva dai metadati del server: si accetta solo https.
 fn open_url(url: &str) -> Result<(), String> {
-    let u = reqwest::Url::parse(url).map_err(|_| "Indirizzo del trailer non valido".to_string())?;
+    let u = reqwest::Url::parse(url).map_err(|_| "Indirizzo non valido".to_string())?;
     if u.scheme() != "https" {
-        return Err("Indirizzo del trailer non valido".into());
+        return Err("Indirizzo non valido".into());
     }
     std::process::Command::new("explorer")
         .arg(u.as_str())
@@ -243,11 +359,15 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.set_shown(ModelRc::default());
         ui.set_search(SharedString::new());
         ui.set_detail_open(false);
+        ui.set_person_open(false);
         ui.set_logged_in(false);
     });
 
     let weak = ui.as_weak();
     ui.on_open_detail(move |id| open_detail(&weak.unwrap(), &id));
+
+    let weak = ui.as_weak();
+    ui.on_open_person(move |id| open_person(&weak.unwrap(), &id));
 
     let weak = ui.as_weak();
     ui.on_open_url(move |url| {
@@ -354,6 +474,7 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.on_back_home(move || {
         let ui = weak.unwrap();
         ui.set_detail_open(false);
+        ui.set_person_open(false);
         if let Some(c) = ctl() {
             c.quit();
         }
