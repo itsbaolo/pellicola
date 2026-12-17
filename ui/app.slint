@@ -1,4 +1,14 @@
-import { Button, LineEdit, VerticalBox } from "std-widgets.slint";
+import { Button, LineEdit, ScrollView, VerticalBox } from "std-widgets.slint";
+
+export struct Movie {
+    id: string,
+    title: string,
+    year: string,
+    poster: image,
+    // in secondi
+    position: float,
+    duration: float,
+}
 
 export component AppWindow inherits Window {
     title: "Media Client";
@@ -13,8 +23,14 @@ export component AppWindow inherits Window {
     in property <string> error-text;
     in property <bool> busy: false;
 
+    in property <[Movie]> movies;
+    in property <string> status;
+    in property <bool> playing: false;
+
     callback login();
     callback logout();
+    callback play(int);
+    callback stop();
 
     if !root.logged-in: VerticalLayout {
         alignment: center;
@@ -53,14 +69,71 @@ export component AppWindow inherits Window {
         }
     }
 
-    if root.logged-in: VerticalLayout {
-        alignment: center;
+    if root.logged-in && !root.playing: VerticalLayout {
         HorizontalLayout {
-            alignment: center;
-            VerticalBox {
-                Text { text: "Connesso come " + root.user-name; font-size: 20px; }
-                Text { text: root.server-url; }
-                Button { text: "Esci"; clicked => { root.logout(); } }
+            padding: 12px;
+            spacing: 12px;
+            Text { text: "Film"; font-size: 22px; vertical-alignment: center; }
+            Text {
+                text: root.status;
+                color: #888;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            Text { text: root.user-name; vertical-alignment: center; }
+            Button { text: "Esci"; clicked => { root.logout(); } }
+        }
+        ScrollView {
+            property <length> card-w: 160px;
+            property <length> card-h: 290px;
+            property <length> gap: 16px;
+            // Slint non ha un layout a capo automatico: le colonne si calcolano dalla larghezza.
+            property <int> cols: max(1, floor((self.visible-width - self.gap) / (self.card-w + self.gap)));
+            content-height: ceil(root.movies.length / self.cols) * (self.card-h + self.gap) + self.gap;
+
+            for m[i] in root.movies: TouchArea {
+                x: parent.gap + mod(i, parent.cols) * (parent.card-w + parent.gap);
+                y: parent.gap + floor(i / parent.cols) * (parent.card-h + parent.gap);
+                width: parent.card-w;
+                height: parent.card-h;
+                mouse-cursor: pointer;
+                clicked => { root.play(i); }
+
+                VerticalLayout {
+                    spacing: 4px;
+                    Rectangle {
+                        height: 240px;
+                        background: #222;
+                        border-radius: 6px;
+                        clip: true;
+                        Image { source: m.poster; width: 100%; height: 100%; image-fit: cover; }
+                        if m.duration > 0 && m.position > 0: Rectangle {
+                            x: 0;
+                            y: parent.height - 5px;
+                            height: 5px;
+                            width: parent.width * min(1, m.position / m.duration);
+                            background: #00a4dc;
+                        }
+                    }
+                    Text { text: m.title; overflow: elide; }
+                    Text { text: m.year; color: #888; font-size: 12px; }
+                }
+            }
+        }
+    }
+
+    // Durante la riproduzione il video di mpv copre la finestra; Esc la interrompe.
+    if root.playing: Rectangle {
+        background: black;
+        FocusScope {
+            init => { self.focus(); }
+            key-pressed(e) => {
+                if e.text == Key.Escape {
+                    root.stop();
+                    return accept;
+                }
+                reject
             }
         }
     }

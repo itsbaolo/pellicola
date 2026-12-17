@@ -105,6 +105,90 @@ pub fn logout_on_server(session: &Session, device_id: &str) {
     }
 }
 
+// --- Libreria e riproduzione ---
+
+#[derive(Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "PascalCase")]
+pub struct Item {
+    pub id: String,
+    pub name: String,
+    pub production_year: Option<i32>,
+    pub run_time_ticks: Option<i64>,
+    pub user_data: Option<UserData>,
+}
+
+#[derive(Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "PascalCase")]
+pub struct UserData {
+    #[serde(default)]
+    pub playback_position_ticks: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct ItemsResponse {
+    items: Vec<Item>,
+}
+
+/// Un tick di Jellyfin vale 100 nanosecondi.
+pub const TICKS_PER_SEC: f64 = 10_000_000.0;
+
+fn get(s: &Session, device_id: &str, path: &str) -> Result<reqwest::blocking::Response, String> {
+    let resp = http_client()?
+        .get(format!("{}{path}", s.server_url))
+        .header("Authorization", auth_header(device_id, Some(&s.token)))
+        .send()
+        .map_err(|e| format!("Server non raggiungibile: {e}"))?;
+    match resp.status().as_u16() {
+        200..=299 => Ok(resp),
+        401 => Err("Sessione scaduta: esci e accedi di nuovo".into()),
+        code => Err(format!("Il server ha risposto con l'errore {code}")),
+    }
+}
+
+pub fn movies(s: &Session, device_id: &str) -> Result<Vec<Item>, String> {
+    let path = format!(
+        "/Users/{}/Items?IncludeItemTypes=Movie&Recursive=true&SortBy=SortName",
+        s.user_id
+    );
+    let r: ItemsResponse = get(s, device_id, &path)?.json().map_err(|e| format!("Risposta non valida: {e}"))?;
+    Ok(r.items)
+}
+
+pub fn item(s: &Session, device_id: &str, id: &str) -> Result<Item, String> {
+    get(s, device_id, &format!("/Users/{}/Items/{id}", s.user_id))?
+        .json()
+        .map_err(|e| format!("Risposta non valida: {e}"))
+}
+
+/// Locandina in JPEG, ridotta lato server.
+pub fn poster(s: &Session, device_id: &str, id: &str) -> Result<Vec<u8>, String> {
+    let path = format!("/Items/{id}/Images/Primary?maxHeight=360&quality=85&format=Jpg");
+    let bytes = get(s, device_id, &path)?.bytes().map_err(|e| e.to_string())?;
+    Ok(bytes.to_vec())
+}
+
+/// Flusso originale del file, senza transcodifica.
+pub fn stream_url(s: &Session, id: &str) -> String {
+    format!("{}/Videos/{id}/stream?static=true", s.server_url)
+}
+
+/// Avvisa il server dell'inizio o della fine della riproduzione; alla fine salva il punto raggiunto.
+pub fn report_playback(s: &Session, device_id: &str, id: &str, ticks: i64, stopped: bool) -> Result<(), String> {
+    let path = if stopped { "/Sessions/Playing/Stopped" } else { "/Sessions/Playing" };
+    let resp = http_client()?
+        .post(format!("{}{path}", s.server_url))
+        .header("Authorization", auth_header(device_id, Some(&s.token)))
+        .json(&serde_json::json!({ "ItemId": id, "PositionTicks": ticks, "PlayMethod": "DirectPlay" }))
+        .send()
+        .map_err(|e| format!("Server non raggiungibile: {e}"))?;
+    if resp.status().is_success() {
+        Ok(())
+    } else {
+        Err(format!("Il server ha risposto con l'errore {}", resp.status().as_u16()))
+    }
+}
+
 // --- Archiviazione nel Gestore credenziali di Windows ---
 
 fn entry(name: &str) -> Option<keyring::Entry> {
@@ -229,6 +313,44 @@ mod tests {
         let (url, server) = fake_server("401 Unauthorized", "");
         assert_eq!(login(&url, "Paolo", "x", "dev1").unwrap_err(), "Nome utente o password errati");
         server.join().unwrap();
+    }
+
+    fn sessione(url: String) -> Session {
+        Session { server_url: url, user_id: "u1".into(), user_name: "Paolo".into(), token: "tok".into() }
+    }
+
+    #[test]
+    fn elenco_film() {
+        let (url, server) = fake_server(
+            "200 OK",
+            r#"{"Items":[{"Id":"m1","Name":"Alien","ProductionYear":1979,"RunTimeTicks":70000000000,
+                "UserData":{"PlaybackPositionTicks":600000000}},{"Id":"m2","Name":"Senza dati"}],"TotalRecordCount":2}"#,
+        );
+        let film = movies(&sessione(url), "dev1").unwrap();
+        assert_eq!(film.len(), 2);
+        assert_eq!(film[0].production_year, Some(1979));
+        assert_eq!(film[0].user_data, Some(UserData { playback_position_ticks: 600000000 }));
+        assert_eq!(film[1].run_time_ticks, None);
+        let req = server.join().unwrap();
+        assert!(req.starts_with("GET /Users/u1/Items?IncludeItemTypes=Movie"));
+        assert!(req.contains("Token=\"tok\""));
+    }
+
+    #[test]
+    fn elenco_con_token_scaduto() {
+        let (url, server) = fake_server("401 Unauthorized", "");
+        assert!(movies(&sessione(url), "dev1").unwrap_err().contains("Sessione scaduta"));
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn fine_riproduzione() {
+        let (url, server) = fake_server("204 No Content", "");
+        report_playback(&sessione(url), "dev1", "m1", 1234, true).unwrap();
+        let req = server.join().unwrap();
+        assert!(req.starts_with("POST /Sessions/Playing/Stopped"));
+        assert!(req.contains(r#""ItemId":"m1""#));
+        assert!(req.contains(r#""PositionTicks":1234"#));
     }
 
     #[test]
