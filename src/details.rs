@@ -247,4 +247,22 @@ mod tests {
         assert!(ricerca);
         assert_eq!(url, "https://www.youtube.com/results?search_query=Fight+Club+1999+trailer+italiano");
     }
+
+    #[test]
+    fn ricerca() {
+        let it = film(
+            r#"{"Id": "1", "Name": "La città incantata", "OriginalTitle": "Sen to Chihiro no kamikakushi",
+                "Genres": ["Animazione", "Fantasy"],
+                "People": [{"Name": "Hayao Miyazaki", "Type": "Director"}, {"Name": "Rumi Hiiragi", "Type": "Actor"}]}"#,
+        );
+        let key = search_key(&it);
+        assert!(matches(&key, ""));
+        assert!(matches(&key, "CITTA"));
+        assert!(matches(&key, "chihiro"));
+        assert!(matches(&key, "animazione"));
+        assert!(matches(&key, "miyazaki fantasy"));
+        assert!(!matches(&key, "miyazaki guerra"));
+        // gli attori non contano
+        assert!(!matches(&key, "hiiragi"));
+    }
 }
