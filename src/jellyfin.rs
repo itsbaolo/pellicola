@@ -3,9 +3,9 @@
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
-const CLIENT_NAME: &str = "Media Client";
+const CLIENT_NAME: &str = "Pellicola";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-const KEYRING_SERVICE: &str = "media_client";
+const KEYRING_SERVICE: &str = "pellicola";
 
 /// Sessione salvata dopo il login: il token sostituisce la password.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -329,7 +329,7 @@ mod tests {
     #[test]
     fn intestazione_con_token() {
         let h = auth_header("abc", Some("tok"));
-        assert!(h.starts_with("MediaBrowser Client=\"Media Client\""));
+        assert!(h.starts_with("MediaBrowser Client=\"Pellicola\""));
         assert!(h.contains("DeviceId=\"abc\""));
         assert!(h.ends_with("Token=\"tok\""));
         assert!(!auth_header("abc", None).contains("Token"));
