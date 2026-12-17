@@ -1,4 +1,4 @@
-import { Button, LineEdit, ScrollView, VerticalBox } from "std-widgets.slint";
+import { LineEdit, ScrollView } from "std-widgets.slint";
 
 export struct Movie {
     id: string,
@@ -10,10 +10,365 @@ export struct Movie {
     duration: float,
 }
 
+export struct Fact {
+    label: string,
+    value: string,
+}
+
+export struct Detail {
+    id: string,
+    title: string,
+    poster: image,
+    backdrop: image,
+    // "1999 · 2 h 19 min · VM14"
+    meta: string,
+    rating: string,
+    critic: string,
+    genres: [string],
+    tagline: string,
+    overview: string,
+    // in secondi
+    position: float,
+    // "Riprendi da 1:37:15", vuoto se il film non è iniziato
+    resume: string,
+    trailer-url: string,
+    // true se non c'è un trailer e il pulsante apre una ricerca su YouTube
+    trailer-search: bool,
+    facts: [Fact],
+    loading: bool,
+}
+
+global Theme {
+    out property <color> bg: #0e0f13;
+    out property <color> surface: #1a1c23;
+    out property <color> text: #eef0f4;
+    out property <color> muted: #8b93a3;
+    out property <color> accent: #f0b429;
+    out property <color> accent-hover: #f7c654;
+    out property <color> on-accent: #17130a;
+    out property <color> danger: #ff7a7a;
+}
+
+component PillButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> primary: false;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    height: 40px;
+    border-radius: 20px;
+    background: !root.enabled ? #ffffff10
+        : root.primary ? (ta.has-hover ? Theme.accent-hover : Theme.accent)
+        : (ta.has-hover ? #ffffff2e : #ffffff17);
+    animate background { duration: 120ms; }
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+
+    HorizontalLayout {
+        padding-left: 22px;
+        padding-right: 22px;
+        Text {
+            text: root.text;
+            color: root.primary ? Theme.on-accent : Theme.text;
+            font-size: 14px;
+            font-weight: 600;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component Chip inherits Rectangle {
+    in property <string> text;
+    height: 26px;
+    border-radius: 13px;
+    background: #ffffff12;
+    border-width: 1px;
+    border-color: #ffffff22;
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        Text { text: root.text; color: Theme.text; font-size: 12px; vertical-alignment: center; }
+    }
+}
+
+component MovieCard inherits Rectangle {
+    in property <Movie> movie;
+    callback clicked();
+
+    width: 160px;
+    height: 290px;
+    accessible-role: button;
+    accessible-label: root.movie.title;
+    accessible-action-default => { root.clicked(); }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    VerticalLayout {
+        spacing: 6px;
+        Rectangle {
+            height: 240px;
+            border-radius: 8px;
+            clip: true;
+            background: Theme.surface;
+            // Locandina non ancora arrivata (o assente): si legge il titolo.
+            if root.movie.poster.width == 0: Text {
+                width: parent.width - 20px;
+                height: 100%;
+                text: root.movie.title;
+                color: Theme.muted;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            Image { source: root.movie.poster; width: 100%; height: 100%; image-fit: cover; }
+            Rectangle {
+                background: ta.has-hover ? #0000005c : transparent;
+                animate background { duration: 150ms; }
+            }
+            if ta.has-hover: Text {
+                text: "▶";
+                font-size: 42px;
+                color: white;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            if root.movie.duration > 0 && root.movie.position > 0: Rectangle {
+                x: 0;
+                y: parent.height - 5px;
+                height: 5px;
+                width: parent.width * min(1, root.movie.position / root.movie.duration);
+                background: Theme.accent;
+            }
+            Rectangle {
+                border-radius: 8px;
+                border-width: 2px;
+                border-color: ta.has-hover ? Theme.accent : transparent;
+                animate border-color { duration: 150ms; }
+            }
+        }
+        Text { text: root.movie.title; color: Theme.text; overflow: elide; }
+        Text { text: root.movie.year; color: Theme.muted; font-size: 12px; }
+    }
+}
+
+// Slint non ha un layout che va a capo da solo: le colonne si ricavano dalla larghezza.
+component MovieGrid {
+    in property <[Movie]> movies;
+    callback clicked(string);
+
+    property <length> card-w: 160px;
+    property <length> card-h: 290px;
+    property <length> gap: 22px;
+    property <int> cols: max(1, floor((root.width + root.gap) / (root.card-w + root.gap)));
+    height: ceil(root.movies.length / root.cols) * (root.card-h + root.gap);
+
+    for m[i] in root.movies: MovieCard {
+        x: mod(i, root.cols) * (root.card-w + root.gap);
+        y: floor(i / root.cols) * (root.card-h + root.gap);
+        movie: m;
+        clicked => { root.clicked(m.id); }
+    }
+}
+
+component SectionTitle inherits Text {
+    color: Theme.text;
+    font-size: 20px;
+    font-weight: 700;
+}
+
+component DetailPage inherits Rectangle {
+    in property <Detail> detail;
+    in property <[Movie]> similar;
+    callback back();
+    callback play(string, float);
+    callback open-url(string);
+    callback open-detail(string);
+
+    background: Theme.bg;
+
+    // Raccoglie i clic che non toccano nulla, per non farli arrivare alla griglia sotto.
+    TouchArea { }
+    FocusScope {
+        init => { self.focus(); }
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                root.back();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    sv := ScrollView {
+        content-height: page.preferred-height;
+
+        page := VerticalLayout {
+            width: sv.visible-width;
+
+            // Intestazione con lo sfondo del film
+            Rectangle {
+                min-height: 480px;
+                Image {
+                    source: root.detail.backdrop;
+                    width: 100%;
+                    height: 100%;
+                    image-fit: cover;
+                    opacity: 0.5;
+                }
+                Rectangle { background: @linear-gradient(90deg, Theme.bg 0%, transparent 75%); }
+                Rectangle { background: @linear-gradient(180deg, transparent 45%, Theme.bg 100%); }
+
+                HorizontalLayout {
+                    padding: 44px;
+                    padding-top: 84px;
+                    spacing: 36px;
+
+                    Rectangle {
+                        width: 230px;
+                        height: 345px;
+                        border-radius: 10px;
+                        clip: true;
+                        background: Theme.surface;
+                        drop-shadow-blur: 24px;
+                        drop-shadow-color: #00000099;
+                        Image { source: root.detail.poster; width: 100%; height: 100%; image-fit: cover; }
+                    }
+
+                    VerticalLayout {
+                        spacing: 14px;
+                        alignment: start;
+                        horizontal-stretch: 1;
+
+                        Text {
+                            text: root.detail.title;
+                            color: Theme.text;
+                            font-size: 36px;
+                            font-weight: 800;
+                            wrap: word-wrap;
+                        }
+                        Text { text: root.detail.meta; color: Theme.muted; font-size: 15px; }
+
+                        HorizontalLayout {
+                            spacing: 20px;
+                            alignment: start;
+                            if root.detail.rating != "": Text {
+                                text: "★ " + root.detail.rating;
+                                color: Theme.accent;
+                                font-size: 16px;
+                                font-weight: 700;
+                                accessible-label: "Voto del pubblico " + root.detail.rating;
+                            }
+                            if root.detail.critic != "": Text {
+                                text: "Critica " + root.detail.critic;
+                                color: Theme.text;
+                                font-size: 15px;
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            for g in root.detail.genres: Chip { text: g; }
+                        }
+
+                        if root.detail.tagline != "": Text {
+                            text: "«" + root.detail.tagline + "»";
+                            color: Theme.muted;
+                            font-italic: true;
+                            font-size: 15px;
+                            wrap: word-wrap;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 12px;
+                            alignment: start;
+                            if root.detail.resume != "": PillButton {
+                                text: "▶  " + root.detail.resume;
+                                primary: true;
+                                clicked => { root.play(root.detail.id, root.detail.position); }
+                            }
+                            PillButton {
+                                text: root.detail.resume != "" ? "Dall'inizio" : "▶  Riproduci";
+                                primary: root.detail.resume == "";
+                                clicked => { root.play(root.detail.id, 0); }
+                            }
+                            if root.detail.trailer-url != "": PillButton {
+                                text: root.detail.trailer-search ? "Cerca il trailer" : "Trailer";
+                                clicked => { root.open-url(root.detail.trailer-url); }
+                            }
+                        }
+
+                        Text {
+                            text: root.detail.overview;
+                            color: Theme.text;
+                            font-size: 15px;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+
+                PillButton {
+                    x: 32px;
+                    y: 24px;
+                    // Fuori da un layout prenderebbe tutta la larghezza.
+                    width: self.preferred-width;
+                    text: "←  Indietro";
+                    clicked => { root.back(); }
+                }
+            }
+
+            VerticalLayout {
+                padding-left: 44px;
+                padding-right: 44px;
+                padding-top: 8px;
+                spacing: 12px;
+
+                SectionTitle { text: "Scheda tecnica"; }
+                if root.detail.loading: Text { text: "Caricamento..."; color: Theme.muted; }
+                for f in root.detail.facts: HorizontalLayout {
+                    spacing: 20px;
+                    Text { text: f.label; width: 130px; color: Theme.muted; font-size: 14px; }
+                    Text {
+                        text: f.value;
+                        color: Theme.text;
+                        font-size: 14px;
+                        wrap: word-wrap;
+                        horizontal-stretch: 1;
+                    }
+                }
+            }
+
+            VerticalLayout {
+                padding: 44px;
+                padding-top: 32px;
+                spacing: 16px;
+                if root.similar.length > 0: SectionTitle { text: "Film simili"; }
+                MovieGrid {
+                    movies: root.similar;
+                    clicked(id) => { root.open-detail(id); }
+                }
+            }
+        }
+    }
+}
+
 export component AppWindow inherits Window {
     title: "Pellicola";
-    preferred-width: 900px;
-    preferred-height: 600px;
+    preferred-width: 1280px;
+    preferred-height: 800px;
+    min-width: 800px;
+    min-height: 560px;
+    background: Theme.bg;
+    default-font-family: "Segoe UI";
 
     in-out property <bool> logged-in: false;
     in-out property <string> server-url;
@@ -26,10 +381,17 @@ export component AppWindow inherits Window {
     in property <[Movie]> movies;
     in property <string> status;
     in property <bool> playing: false;
+    in-out property <bool> detail-open: false;
+    in property <Detail> detail;
+    in property <[Movie]> similar;
+    in-out property <string> notice;
 
     callback login();
     callback logout();
-    callback play(int);
+    callback open-detail(string);
+    // (id, secondi da cui partire)
+    callback play(string, float);
+    callback open-url(string);
     callback stop();
     callback toggle-fullscreen();
     // (testo, ctrl, alt, maiusc) -> tasto gestito da mpv
@@ -38,95 +400,125 @@ export component AppWindow inherits Window {
     // (comando, tasto), es. ("keydown", "MBTN_LEFT")
     callback mpv-input(string, string);
 
-    if !root.logged-in: VerticalLayout {
-        alignment: center;
-        HorizontalLayout {
+    if !root.logged-in: Rectangle {
+        background: @radial-gradient(circle, #241d0c 0%, Theme.bg 70%);
+        VerticalLayout {
             alignment: center;
-            VerticalBox {
-                width: 360px;
-                Text { text: "Accedi al server Jellyfin"; font-size: 20px; }
-                Text { text: "Indirizzo server"; }
-                LineEdit {
-                    text <=> root.server-url;
-                    placeholder-text: "http://192.168.1.10:8096";
-                    enabled: !root.busy;
-                }
-                Text { text: "Nome utente"; }
-                LineEdit { text <=> root.username; enabled: !root.busy; }
-                Text { text: "Password"; }
-                LineEdit {
-                    text <=> root.password;
-                    input-type: InputType.password;
-                    enabled: !root.busy;
-                    accepted => { root.login(); }
-                }
-                Button {
-                    text: root.busy ? "Connessione..." : "Accedi";
-                    primary: true;
-                    enabled: !root.busy;
-                    clicked => { root.login(); }
-                }
-                if root.error-text != "": Text {
-                    text: root.error-text;
-                    color: #d33;
-                    wrap: word-wrap;
+            HorizontalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 400px;
+                    background: Theme.surface;
+                    border-radius: 16px;
+                    drop-shadow-blur: 30px;
+                    drop-shadow-color: #00000080;
+                    VerticalLayout {
+                        padding: 36px;
+                        spacing: 10px;
+                        Text { text: "Pellicola"; color: Theme.accent; font-size: 34px; font-weight: 800; }
+                        Text { text: "Accedi al tuo server Jellyfin"; color: Theme.muted; font-size: 15px; }
+                        Rectangle { height: 8px; }
+                        Text { text: "Indirizzo server"; color: Theme.text; }
+                        LineEdit {
+                            text <=> root.server-url;
+                            placeholder-text: "http://192.168.1.10:8096";
+                            enabled: !root.busy;
+                        }
+                        Text { text: "Nome utente"; color: Theme.text; }
+                        LineEdit { text <=> root.username; enabled: !root.busy; }
+                        Text { text: "Password"; color: Theme.text; }
+                        LineEdit {
+                            text <=> root.password;
+                            input-type: InputType.password;
+                            enabled: !root.busy;
+                            accepted => { root.login(); }
+                        }
+                        Rectangle { height: 8px; }
+                        PillButton {
+                            text: root.busy ? "Connessione..." : "Accedi";
+                            primary: true;
+                            enabled: !root.busy;
+                            clicked => { root.login(); }
+                        }
+                        if root.error-text != "": Text {
+                            text: root.error-text;
+                            color: Theme.danger;
+                            wrap: word-wrap;
+                        }
+                    }
                 }
             }
         }
     }
 
-    if root.logged-in && !root.playing: VerticalLayout {
-        HorizontalLayout {
-            padding: 12px;
-            spacing: 12px;
-            Text { text: "Film"; font-size: 22px; vertical-alignment: center; }
-            Text {
-                text: root.status;
-                color: #888;
-                vertical-alignment: center;
-                horizontal-stretch: 1;
-                overflow: elide;
+    // La libreria resta in vita (nascosta) durante scheda e film, così non perde lo scorrimento.
+    Rectangle {
+        visible: root.logged-in && !root.playing && !root.detail-open;
+        VerticalLayout {
+            HorizontalLayout {
+                padding: 18px;
+                padding-left: 32px;
+                padding-right: 32px;
+                spacing: 16px;
+                Text {
+                    text: "Pellicola";
+                    color: Theme.accent;
+                    font-size: 24px;
+                    font-weight: 800;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: root.status;
+                    color: Theme.muted;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                Text { text: root.user-name; color: Theme.text; vertical-alignment: center; }
+                PillButton { text: "Esci"; clicked => { root.logout(); } }
             }
-            Text { text: root.user-name; vertical-alignment: center; }
-            Button { text: "Esci"; clicked => { root.logout(); } }
-        }
-        ScrollView {
-            property <length> card-w: 160px;
-            property <length> card-h: 290px;
-            property <length> gap: 16px;
-            // Slint non ha un layout a capo automatico: le colonne si calcolano dalla larghezza.
-            property <int> cols: max(1, floor((self.visible-width - self.gap) / (self.card-w + self.gap)));
-            content-height: ceil(root.movies.length / self.cols) * (self.card-h + self.gap) + self.gap;
-
-            for m[i] in root.movies: TouchArea {
-                x: parent.gap + mod(i, parent.cols) * (parent.card-w + parent.gap);
-                y: parent.gap + floor(i / parent.cols) * (parent.card-h + parent.gap);
-                width: parent.card-w;
-                height: parent.card-h;
-                mouse-cursor: pointer;
-                clicked => { root.play(i); }
-
-                VerticalLayout {
-                    spacing: 4px;
-                    Rectangle {
-                        height: 240px;
-                        background: #222;
-                        border-radius: 6px;
-                        clip: true;
-                        Image { source: m.poster; width: 100%; height: 100%; image-fit: cover; }
-                        if m.duration > 0 && m.position > 0: Rectangle {
-                            x: 0;
-                            y: parent.height - 5px;
-                            height: 5px;
-                            width: parent.width * min(1, m.position / m.duration);
-                            background: #00a4dc;
-                        }
-                    }
-                    Text { text: m.title; overflow: elide; }
-                    Text { text: m.year; color: #888; font-size: 12px; }
+            sv := ScrollView {
+                content-height: grid.height + 40px;
+                grid := MovieGrid {
+                    x: 32px;
+                    y: 8px;
+                    width: sv.visible-width - 64px;
+                    movies: root.movies;
+                    clicked(id) => { root.open-detail(id); }
                 }
             }
         }
+    }
+
+    if root.logged-in && !root.playing && root.detail-open: DetailPage {
+        detail: root.detail;
+        similar: root.similar;
+        back => { root.detail-open = false; }
+        play(id, start) => { root.play(id, start); }
+        open-url(url) => { root.open-url(url); }
+        open-detail(id) => { root.open-detail(id); }
+    }
+
+    // Messaggi di errore (film che non parte, trailer, scheda non caricata). Clic per chiudere.
+    if root.notice != "": Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: parent.height - self.height - 24px;
+        width: min(parent.width - 48px, notice-text.preferred-width + 48px);
+        height: 48px;
+        border-radius: 12px;
+        background: #2b1518;
+        border-width: 1px;
+        border-color: Theme.danger;
+        accessible-role: text;
+        accessible-label: root.notice;
+        notice-text := Text {
+            text: root.notice;
+            color: Theme.text;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+        TouchArea { mouse-cursor: pointer; clicked => { root.notice = ""; } }
     }
 
     // Durante la riproduzione il video di mpv copre la finestra ma non riceve input:

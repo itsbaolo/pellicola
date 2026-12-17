@@ -115,15 +115,53 @@ pub struct Item {
     pub production_year: Option<i32>,
     pub run_time_ticks: Option<i64>,
     pub user_data: Option<UserData>,
-    /// Presente solo nella richiesta del singolo film.
+    // I campi qui sotto arrivano solo nella richiesta del singolo film.
+    pub overview: Option<String>,
+    #[serde(default)]
+    pub taglines: Vec<String>,
+    #[serde(default)]
+    pub genres: Vec<String>,
+    pub community_rating: Option<f32>,
+    pub critic_rating: Option<f32>,
+    pub official_rating: Option<String>,
+    #[serde(default)]
+    pub studios: Vec<Named>,
+    #[serde(default)]
+    pub people: Vec<Person>,
+    #[serde(default)]
+    pub remote_trailers: Vec<Trailer>,
     #[serde(default)]
     pub media_sources: Vec<MediaSource>,
 }
 
 #[derive(Deserialize, Debug, PartialEq)]
 #[serde(rename_all = "PascalCase")]
+pub struct Named {
+    pub name: String,
+}
+
+#[derive(Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "PascalCase")]
+pub struct Person {
+    pub name: String,
+    /// Actor, Director, Writer...
+    #[serde(rename = "Type")]
+    pub kind: String,
+}
+
+#[derive(Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "PascalCase")]
+pub struct Trailer {
+    pub name: Option<String>,
+    pub url: String,
+}
+
+#[derive(Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "PascalCase")]
 pub struct MediaSource {
     pub id: String,
+    pub container: Option<String>,
+    pub size: Option<i64>,
     #[serde(default)]
     pub media_streams: Vec<MediaStream>,
 }
@@ -138,6 +176,11 @@ pub struct MediaStream {
     pub is_external: bool,
     pub codec: Option<String>,
     pub display_title: Option<String>,
+    pub language: Option<String>,
+    pub width: Option<i32>,
+    pub height: Option<i32>,
+    pub video_range_type: Option<String>,
+    pub channel_layout: Option<String>,
 }
 
 #[derive(Deserialize, Debug, PartialEq)]
@@ -186,9 +229,15 @@ pub fn item(s: &Session, device_id: &str, id: &str) -> Result<Item, String> {
         .map_err(|e| format!("Risposta non valida: {e}"))
 }
 
-/// Locandina in JPEG, ridotta lato server.
-pub fn poster(s: &Session, device_id: &str, id: &str) -> Result<Vec<u8>, String> {
-    let path = format!("/Items/{id}/Images/Primary?maxHeight=360&quality=85&format=Jpg");
+pub fn similar(s: &Session, device_id: &str, id: &str) -> Result<Vec<Item>, String> {
+    let path = format!("/Items/{id}/Similar?userId={}&limit=12", s.user_id);
+    let r: ItemsResponse = get(s, device_id, &path)?.json().map_err(|e| format!("Risposta non valida: {e}"))?;
+    Ok(r.items)
+}
+
+/// Immagine JPEG ridotta lato server: `kind` è Primary (locandina) o Backdrop (sfondo).
+pub fn image(s: &Session, device_id: &str, id: &str, kind: &str, max_width: u32) -> Result<Vec<u8>, String> {
+    let path = format!("/Items/{id}/Images/{kind}?maxWidth={max_width}&quality=85&format=Jpg");
     let bytes = get(s, device_id, &path)?.bytes().map_err(|e| e.to_string())?;
     Ok(bytes.to_vec())
 }
@@ -424,4 +473,7 @@ mod tests {
         assert!(login("http://localhost", "  ", "x", "dev1").is_err());
     }
 }
+
+
+
 

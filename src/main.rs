@@ -1,11 +1,12 @@
 // Nasconde la finestra del terminale nelle build di rilascio.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod details;
 mod jellyfin;
 mod player;
 
 use jellyfin::TICKS_PER_SEC;
-use slint::{Model, ModelRc, Rgb8Pixel, SharedPixelBuffer, VecModel};
+use slint::{Model, ModelRc, Rgb8Pixel, SharedPixelBuffer, SharedString, VecModel};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -23,6 +24,10 @@ fn to_movie(it: &jellyfin::Item) -> Movie {
     }
 }
 
+fn find_movie(ui: &AppWindow, id: &str) -> Option<Movie> {
+    ui.get_movies().iter().find(|m| m.id == id)
+}
+
 fn update_movie(ui: &AppWindow, id: &str, f: impl FnOnce(&mut Movie)) {
     let model = ui.get_movies();
     for i in 0..model.row_count() {
@@ -32,6 +37,40 @@ fn update_movie(ui: &AppWindow, id: &str, f: impl FnOnce(&mut Movie)) {
             return;
         }
     }
+}
+
+/// JPEG -> pixel pronti per Slint; l'Image vera si crea nel thread dell'interfaccia.
+fn decode(bytes: &[u8]) -> Option<SharedPixelBuffer<Rgb8Pixel>> {
+    let img = image::load_from_memory(bytes).ok()?.to_rgb8();
+    Some(SharedPixelBuffer::clone_from_slice(img.as_raw(), img.width(), img.height()))
+}
+
+fn resume_label(position: f32) -> SharedString {
+    if position > 0.0 { format!("Riprendi da {}", details::clock(position as f64)).into() } else { SharedString::new() }
+}
+
+fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
+    ModelRc::new(VecModel::from(items))
+}
+
+/// Completa la scheda con i dati del singolo film.
+fn fill_detail(d: &mut Detail, it: &jellyfin::Item) {
+    let m = to_movie(it);
+    let meta = [m.year.to_string(), details::duration(it.run_time_ticks), details::certification(it.official_rating.as_deref())];
+    let (trailer_url, trailer_search) = details::trailer(it);
+    d.title = m.title;
+    d.meta = meta.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("  ·  ").into();
+    d.rating = it.community_rating.map(|r| format!("{r:.1}").replace('.', ",")).unwrap_or_default().into();
+    d.critic = it.critic_rating.map(|c| format!("{c:.0}%")).unwrap_or_default().into();
+    d.genres = model(it.genres.iter().map(SharedString::from).collect());
+    d.tagline = it.taglines.first().cloned().unwrap_or_default().into();
+    d.overview = it.overview.clone().unwrap_or_default().into();
+    d.position = m.position;
+    d.resume = resume_label(m.position);
+    d.trailer_url = trailer_url.into();
+    d.trailer_search = trailer_search;
+    d.facts = model(details::facts(it).into_iter().map(|(label, value)| Fact { label: label.into(), value: value.into() }).collect());
+    d.loading = false;
 }
 
 /// Scarica l'elenco dei film e poi, una alla volta, le locandine.
@@ -46,16 +85,13 @@ fn load_movies(ui: &AppWindow) {
         let _ = weak.upgrade_in_event_loop(move |ui| match items {
             Ok(items) => {
                 ui.set_status(format!("{} film", items.len()).into());
-                ui.set_movies(ModelRc::new(VecModel::from(items.iter().map(to_movie).collect::<Vec<_>>())));
+                ui.set_movies(model(items.iter().map(to_movie).collect()));
             }
             Err(e) => ui.set_status(e.into()),
         });
         for id in ids {
-            // Film senza locandina: resta il riquadro grigio.
-            let Ok(bytes) = jellyfin::poster(&s, &dev, &id) else { continue };
-            let Ok(img) = image::load_from_memory(&bytes) else { continue };
-            let img = img.to_rgb8();
-            let buf = SharedPixelBuffer::<Rgb8Pixel>::clone_from_slice(img.as_raw(), img.width(), img.height());
+            // Film senza locandina: resta il riquadro con il titolo.
+            let Some(buf) = jellyfin::image(&s, &dev, &id, "Primary", 240).ok().and_then(|b| decode(&b)) else { continue };
             let sent = weak.upgrade_in_event_loop(move |ui| {
                 update_movie(&ui, &id, |m| m.poster = slint::Image::from_rgb8(buf));
             });
@@ -64,6 +100,75 @@ fn load_movies(ui: &AppWindow) {
             }
         }
     });
+}
+
+/// Apre la scheda subito con i dati della griglia, poi la completa dal server.
+fn open_detail(ui: &AppWindow, id: &str) {
+    let Some(s) = jellyfin::load_session() else { return };
+    let base = find_movie(ui, id).unwrap_or_default();
+    ui.set_detail(Detail {
+        id: id.into(),
+        title: base.title,
+        meta: base.year,
+        poster: base.poster,
+        position: base.position,
+        resume: resume_label(base.position),
+        loading: true,
+        ..Default::default()
+    });
+    ui.set_similar(ModelRc::default());
+    ui.set_notice("".into());
+    ui.set_detail_open(true);
+
+    let id = id.to_string();
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let dev = jellyfin::device_id();
+        let item = jellyfin::item(&s, &dev, &id);
+        let similar = jellyfin::similar(&s, &dev, &id).unwrap_or_default();
+        let poster = jellyfin::image(&s, &dev, &id, "Primary", 460).ok().and_then(|b| decode(&b));
+        let backdrop = jellyfin::image(&s, &dev, &id, "Backdrop", 1280).ok().and_then(|b| decode(&b));
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            // Nel frattempo si è aperto un altro film.
+            let mut d = ui.get_detail();
+            if d.id != id.as_str() {
+                return;
+            }
+            match item {
+                Ok(it) => fill_detail(&mut d, &it),
+                Err(e) => {
+                    d.loading = false;
+                    ui.set_notice(e.into());
+                }
+            }
+            if let Some(p) = poster {
+                d.poster = slint::Image::from_rgb8(p);
+            }
+            if let Some(b) = backdrop {
+                d.backdrop = slint::Image::from_rgb8(b);
+            }
+            ui.set_detail(d);
+            // Le locandine dei simili si prendono dalla griglia, già scaricate.
+            let similar: Vec<Movie> = similar
+                .iter()
+                .map(|it| Movie { poster: find_movie(&ui, &it.id).map(|m| m.poster).unwrap_or_default(), ..to_movie(it) })
+                .collect();
+            ui.set_similar(model(similar));
+        });
+    });
+}
+
+/// Apre il trailer nel browser. L'indirizzo arriva dai metadati del server: si accetta solo https.
+fn open_url(url: &str) -> Result<(), String> {
+    let u = reqwest::Url::parse(url).map_err(|_| "Indirizzo del trailer non valido".to_string())?;
+    if u.scheme() != "https" {
+        return Err("Indirizzo del trailer non valido".into());
+    }
+    std::process::Command::new("explorer")
+        .arg(u.as_str())
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Impossibile aprire il browser: {e}"))
 }
 
 fn hwnd(ui: &AppWindow) -> Option<isize> {
@@ -122,7 +227,18 @@ fn main() -> Result<(), slint::PlatformError> {
         jellyfin::clear_session();
         let ui = weak.unwrap();
         ui.set_movies(ModelRc::default());
+        ui.set_detail_open(false);
         ui.set_logged_in(false);
+    });
+
+    let weak = ui.as_weak();
+    ui.on_open_detail(move |id| open_detail(&weak.unwrap(), &id));
+
+    let weak = ui.as_weak();
+    ui.on_open_url(move |url| {
+        if let Err(e) = open_url(&url) {
+            weak.unwrap().set_notice(e.into());
+        }
     });
 
     // Riproduzione in corso: serve per inoltrare l'input a mpv e fermarlo (Esc o chiusura finestra).
@@ -135,25 +251,26 @@ fn main() -> Result<(), slint::PlatformError> {
 
     let weak = ui.as_weak();
     let cur = current.clone();
-    ui.on_play(move |i| {
+    ui.on_play(move |id, start| {
         let ui = weak.unwrap();
         if ui.get_playing() {
             return;
         }
-        let (Some(s), Some(m)) = (jellyfin::load_session(), ui.get_movies().row_data(i as usize)) else { return };
+        let Some(s) = jellyfin::load_session() else { return };
         let Some(wid) = hwnd(&ui) else {
-            ui.set_status("Finestra non pronta per il video".into());
+            ui.set_notice("Finestra non pronta per il video".into());
             return;
         };
-        let start = m.position as f64;
+        let start = start as f64;
         let header = format!(r#"Authorization: MediaBrowser Token="{}""#, s.token);
-        let player = match player::start(&jellyfin::stream_url(&s, &m.id), &header, start, wid) {
+        let player = match player::start(&jellyfin::stream_url(&s, &id), &header, start, wid) {
             Ok(p) => p,
-            Err(e) => return ui.set_status(e.into()),
+            Err(e) => return ui.set_notice(e.into()),
         };
+        ui.set_notice("".into());
         ui.set_playing(true);
         let control = player.control();
-        let id = m.id.to_string();
+        let id = id.to_string();
         let weak = ui.as_weak();
         let thread = std::thread::spawn(move || {
             let dev = jellyfin::device_id();
@@ -175,14 +292,20 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.set_playing(false);
                 ui.window().set_fullscreen(false);
                 match (result, saved) {
-                    (Err(e), _) => ui.set_status(e.into()),
-                    (Ok(_), Err(e)) => ui.set_status(format!("Punto di ripresa non salvato: {e}").into()),
+                    (Err(e), _) => ui.set_notice(e.into()),
+                    (Ok(_), Err(e)) => ui.set_notice(format!("Punto di ripresa non salvato: {e}").into()),
                     (Ok(_), Ok(it)) => {
                         let fresh = to_movie(&it);
                         update_movie(&ui, &id, |m| {
                             m.position = fresh.position;
                             m.duration = fresh.duration;
                         });
+                        let mut d = ui.get_detail();
+                        if d.id == id.as_str() {
+                            d.position = fresh.position;
+                            d.resume = resume_label(fresh.position);
+                            ui.set_detail(d);
+                        }
                     }
                 }
             });
