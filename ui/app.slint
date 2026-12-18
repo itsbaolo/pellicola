@@ -696,27 +696,66 @@ component HomeRow inherits Rectangle {
     }
 }
 
-// Filtri della home, una chip per riga. Con molti generi non ci stanno: la fila scorre
-// (trascinando, touchpad o Maiusc+rotella).
-component Chips inherits Flickable {
+// Pulsante rotondo con freccia per far scorrere i filtri.
+component ChipArrow inherits Rectangle {
+    in property <string> text;
+    callback clicked();
+    width: 32px;
+    height: 32px;
+    border-radius: 16px;
+    background: ta.has-hover ? #ffffff2e : #ffffff17;
+    accessible-role: button;
+    accessible-label: root.text == "‹" ? "Filtri precedenti" : "Filtri successivi";
+    accessible-action-default => { root.clicked(); }
+    Text { text: root.text; color: Theme.text; font-size: 22px; horizontal-alignment: center; vertical-alignment: center; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// Filtri della home, una chip per riga. Se non ci stanno compaiono le frecce, e le chip
+// tagliate dal bordo si nascondono: si vedono solo chip intere.
+component Chips inherits Rectangle {
     in property <[Row]> rows;
     in property <int> sel;
     in property <bool> centered;
     callback choose(int);
     height: 36px;
-    content-width: chips.width;
-    chips := HorizontalLayout {
-        width: max(self.preferred-width, root.width);
-        height: 36px;
-        spacing: 10px;
-        alignment: root.centered ? LayoutAlignment.center : LayoutAlignment.start;
-        for r[i] in root.rows: Rectangle {
-            width: label.preferred-width + 36px;
-            border-radius: 18px;
-            background: root.sel == i ? Theme.accent : ta.has-hover ? #ffffff2e : #ffffff17;
-            label := Text { text: r.title; color: root.sel == i ? Theme.on-accent : Theme.text; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
-            ta := TouchArea { mouse-cursor: pointer; clicked => { root.choose(i); } }
+
+    property <bool> overflow: chips.preferred-width > root.width;
+    property <length> max-off: max(0px, chips.preferred-width - fl.width);
+
+    // con le frecce lascia 40px per lato; altrimenti la fila è larga quanto le chip (centrata se serve)
+    fl := Flickable {
+        x: root.overflow ? 40px : root.centered ? (root.width - chips.preferred-width) / 2 : 0px;
+        width: root.overflow ? root.width - 80px : chips.preferred-width;
+        height: root.height;
+        content-width: chips.width;
+        chips := HorizontalLayout {
+            width: max(self.preferred-width, fl.width);
+            height: 36px;
+            spacing: 10px;
+            alignment: start;
+            for r[i] in root.rows: Rectangle {
+                width: label.preferred-width + 36px;
+                // solo chip intere: quelle a cavallo del bordo spariscono finché non si scorre
+                visible: self.x + fl.content-x >= -1px && self.x + self.width + fl.content-x <= fl.width + 1px;
+                border-radius: 18px;
+                background: root.sel == i ? Theme.accent : ta.has-hover ? #ffffff2e : #ffffff17;
+                label := Text { text: r.title; color: root.sel == i ? Theme.on-accent : Theme.text; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                ta := TouchArea { mouse-cursor: pointer; clicked => { root.choose(i); } }
+            }
         }
+    }
+    if root.overflow && fl.content-x < 0: ChipArrow {
+        x: 0;
+        y: 2px;
+        text: "‹";
+        clicked => { fl.content-x = min(0px, fl.content-x + fl.width * 0.8); }
+    }
+    if root.overflow && fl.content-x > -root.max-off: ChipArrow {
+        x: root.width - self.width;
+        y: 2px;
+        text: "›";
+        clicked => { fl.content-x = max(-root.max-off, fl.content-x - fl.width * 0.8); }
     }
 }
 
