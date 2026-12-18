@@ -645,7 +645,8 @@ component HomeRow inherits Rectangle {
     property <length> off: 0px;
     height: 322px;
 
-    Text { text: root.title; color: Theme.text; font-size: 20px; font-weight: 700; }
+    // x e y espliciti: senza, Slint centra il testo e le locandine lo coprono
+    Text { x: 0; y: 0; height: 28px; text: root.title; color: Theme.text; font-size: 20px; font-weight: 700; vertical-alignment: center; }
     TouchArea {
         y: 32px;
         height: 290px;
@@ -850,7 +851,7 @@ component HomeC inherits Rectangle {
         y: 56px;
         width: root.width - 64px;
         height: 240px;
-        Text { text: "Continua a guardare"; color: Theme.text; font-size: 20px; font-weight: 700; }
+        Text { x: 0; y: 0; height: 28px; text: "Continua a guardare"; color: Theme.text; font-size: 20px; font-weight: 700; vertical-alignment: center; }
         HorizontalLayout {
             y: 34px;
             height: 170px;
@@ -919,6 +920,7 @@ component HomeD inherits Rectangle {
     out property <length> h: root.hero-h + root.bar-h
         + (root.sel < 0 ? root.rows.length * 346px : 44px + ceil(root.count / root.cols) * (root.ch + root.gap)) + 30px;
     property <Movie> hero: root.movies[root.hero-index];
+    height: root.h;
 
     function choose(i: int) {
         root.sel = i;
@@ -926,15 +928,23 @@ component HomeD inherits Rectangle {
         if root.scroll-y > root.hero-h { root.scroll-to(root.hero-h); }
     }
 
-    // banner
+    // banner (posizione esplicita: senza, Slint lo centra nella pagina)
     Rectangle {
+        x: 0;
+        y: 0;
+        width: root.width;
         height: root.hero-h;
         clip: true;
-        Image { source: root.hero-image; width: 100%; height: 100%; image-fit: cover; }
+        // senza sfondo del film si usa la locandina
+        Image { source: root.hero-image.width > 0 ? root.hero-image : root.hero.poster; width: 100%; height: 100%; image-fit: cover; }
         if !root.apple: Rectangle { background: @linear-gradient(90deg, Theme.bg 0%, #0e0f13c0 35%, transparent 75%); }
         if !root.apple: Rectangle { background: @linear-gradient(180deg, transparent 55%, Theme.bg 100%); }
         if root.apple: Rectangle { background: @linear-gradient(180deg, #0e0f1380 0%, transparent 25%, transparent 40%, Theme.bg 100%); }
         if root.apple: VerticalLayout {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
             alignment: end;
             padding-bottom: 44px;
             spacing: 12px;
@@ -963,6 +973,8 @@ component HomeD inherits Rectangle {
         }
         if !root.apple: VerticalLayout {
             x: 32px;
+            y: 0;
+            height: parent.height;
             width: min(600px, parent.width - 64px);
             alignment: end;
             padding-bottom: 40px;
