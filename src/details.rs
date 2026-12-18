@@ -304,6 +304,39 @@ pub fn wikipedia(p: &PersonDetails) -> String {
     url.map(|u| u.to_string()).unwrap_or_default()
 }
 
+/// Righe della home come (titolo, indici dentro `items`): Continua a guardare, Aggiunti di recente,
+/// Ultime uscite, poi un genere per riga (almeno 5 film, dal più numeroso). Righe vuote omesse.
+pub fn home_rows(items: &[Item], started: &[bool]) -> Vec<(String, Vec<usize>)> {
+    let newest = |key: &dyn Fn(&Item) -> Option<String>| {
+        let mut v: Vec<usize> = (0..items.len()).filter(|&i| key(&items[i]).is_some()).collect();
+        v.sort_by(|&a, &b| key(&items[b]).cmp(&key(&items[a])));
+        v.truncate(20);
+        v
+    };
+    let mut rows = vec![
+        ("Continua a guardare".to_string(), (0..items.len()).filter(|&i| started.get(i) == Some(&true)).collect()),
+        ("Aggiunti di recente".to_string(), newest(&|it| it.date_created.clone())),
+        (
+            "Ultime uscite".to_string(),
+            newest(&|it| it.premiere_date.clone().or(it.production_year.map(|y| y.to_string()))),
+        ),
+    ];
+    let mut genres: Vec<(String, Vec<usize>)> = Vec::new();
+    for (i, it) in items.iter().enumerate() {
+        for g in &it.genres {
+            match genres.iter_mut().find(|(name, _)| name == g) {
+                Some((_, v)) => v.push(i),
+                None => genres.push((g.clone(), vec![i])),
+            }
+        }
+    }
+    genres.retain(|(_, v)| v.len() >= 5);
+    genres.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(a.0.cmp(&b.0)));
+    rows.extend(genres);
+    rows.retain(|(_, v)| !v.is_empty());
+    rows
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

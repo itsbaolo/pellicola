@@ -86,24 +86,13 @@ fn fill_detail(d: &mut Detail, it: &jellyfin::Item) {
     d.loading = false;
 }
 
-/// PROTOTIPO home: righe di indici dentro `movies` (Continua, Novità finte, i 4 generi più grandi).
+/// Righe della home per Slint: indici dentro `movies`, così le locandine che arrivano dopo si vedono anche lì.
 fn home_rows(items: &[jellyfin::Item], movies: &[Movie]) -> Vec<Row> {
-    let row = |title: &str, idx: Vec<usize>| Row { title: title.into(), idx: model(idx.into_iter().take(20).map(|i| i as i32).collect()) };
-    let mut rows = vec![
-        row("Continua a guardare", (0..movies.len()).filter(|&i| movies[i].position > 0.0).collect()),
-        // finto: manca DateCreated, qui sono gli ultimi in ordine alfabetico
-        row("Aggiunti di recente", (0..movies.len()).rev().collect()),
-    ];
-    let mut by_genre: HashMap<&str, Vec<usize>> = HashMap::new();
-    for (i, it) in items.iter().enumerate() {
-        for g in &it.genres {
-            by_genre.entry(g.as_str()).or_default().push(i);
-        }
-    }
-    let mut genres: Vec<_> = by_genre.into_iter().filter(|(_, v)| v.len() >= 5).collect();
-    genres.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(a.0.cmp(b.0)));
-    rows.extend(genres.into_iter().take(4).map(|(g, v)| row(g, v)));
-    rows
+    let started: Vec<bool> = movies.iter().map(|m| m.position > 0.0).collect();
+    details::home_rows(items, &started)
+        .into_iter()
+        .map(|(title, idx)| Row { title: title.into(), idx: model(idx.into_iter().map(|i| i as i32).collect()) })
+        .collect()
 }
 
 /// Scarica l'elenco dei film e poi, una alla volta, le locandine.
