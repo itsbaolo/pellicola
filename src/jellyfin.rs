@@ -117,6 +117,9 @@ pub struct Item {
     pub user_data: Option<UserData>,
     // Elenco e singolo film: servono anche alla ricerca.
     pub original_title: Option<String>,
+    // Date ISO 8601 (si ordinano come testo): uscita del film e aggiunta alla libreria.
+    pub premiere_date: Option<String>,
+    pub date_created: Option<String>,
     // I campi qui sotto arrivano solo nella richiesta del singolo film (generi e persone anche
     // nell'elenco, per la ricerca).
     pub overview: Option<String>,
@@ -226,8 +229,8 @@ pub fn movies(s: &Session, device_id: &str) -> Result<Vec<Item>, String> {
         // Senza CollapseBoxSetItems=false, se l'utente "raggruppa i film in collezioni"
         // al posto dei film arrivano le raccolte, che non si possono riprodurre.
         "/Users/{}/Items?IncludeItemTypes=Movie&Recursive=true&SortBy=SortName&CollapseBoxSetItems=false\
-         &Fields=OriginalTitle,Genres,People",
-        s.user_id
+         &Fields=OriginalTitle,Genres,People,DateCreated",
+s.user_id
     );
     let r: ItemsResponse = get(s, device_id, &path)?.json().map_err(|e| format!("Risposta non valida: {e}"))?;
     Ok(r.items)
