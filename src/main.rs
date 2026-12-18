@@ -127,7 +127,13 @@ fn load_movies(ui: &AppWindow) {
                         }
                     }
                 }
-                ui.set_rows(model(home_rows(&items, &movies)));
+                let rows = home_rows(&items, &movies);
+                // nella barra in alto, scorrendo, restano solo questi filtri
+                let main_rows = ["Continua a guardare", "Aggiunti di recente", "Ultime uscite"];
+                ui.set_main_rows(model(
+                    rows.iter().enumerate().filter(|(_, r)| main_rows.contains(&r.title.as_str())).map(|(i, _)| i as i32).collect(),
+                ));
+                ui.set_rows(model(rows));
                 if let Some(i) = hero_i {
                     ui.set_hero_index(i as i32);
                     ui.set_hero_text(items[i].overview.clone().unwrap_or_default().into());

@@ -713,6 +713,22 @@ component ChipArrow inherits Rectangle {
 
 // Filtri della home, una chip per riga. Se non ci stanno compaiono le frecce, e le chip
 // tagliate dal bordo si nascondono: si vedono solo chip intere.
+// Una chip dei filtri.
+component ChipButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    callback clicked();
+    width: label.preferred-width + 36px;
+    height: 36px;
+    border-radius: 18px;
+    background: root.selected ? Theme.accent : ta.has-hover ? #ffffff2e : #ffffff17;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    label := Text { text: root.text; color: root.selected ? Theme.on-accent : Theme.text; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
 component Chips inherits Rectangle {
     in property <[Row]> rows;
     in property <int> sel;
@@ -734,14 +750,12 @@ component Chips inherits Rectangle {
             height: 36px;
             spacing: 10px;
             alignment: start;
-            for r[i] in root.rows: Rectangle {
-                width: label.preferred-width + 36px;
+            for r[i] in root.rows: ChipButton {
                 // solo chip intere: quelle a cavallo del bordo spariscono finché non si scorre
                 visible: self.x + fl.content-x >= -1px && self.x + self.width + fl.content-x <= fl.width + 1px;
-                border-radius: 18px;
-                background: root.sel == i ? Theme.accent : ta.has-hover ? #ffffff2e : #ffffff17;
-                label := Text { text: r.title; color: root.sel == i ? Theme.on-accent : Theme.text; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
-                ta := TouchArea { mouse-cursor: pointer; clicked => { root.choose(i); } }
+                text: r.title;
+                selected: root.sel == i;
+                clicked => { root.choose(i); }
             }
         }
     }
@@ -906,6 +920,8 @@ export component AppWindow inherits Window {
     in property <[Movie]> shown;
     // PROTOTIPO home: righe e film in evidenza
     in property <[Row]> rows;
+    // indici in `rows` dei filtri che restano nella barra in alto scorrendo
+    in property <[int]> main-rows;
     in property <int> hero-index: -1;
     in property <image> hero-image;
     in property <string> hero-text;
@@ -1056,12 +1072,21 @@ export component AppWindow inherits Window {
                     horizontal-stretch: 1;
                     overflow: elide;
                 }
-                if root.search == "" && -sv.content-y > home.hero-h: Chips {
+                // solo i filtri principali; se la finestra è stretta, quelli che non ci stanno interi spariscono
+                if root.search == "" && -sv.content-y > home.hero-h: main-chips := Rectangle {
                     horizontal-stretch: 1;
                     min-width: 0;
-                    rows: root.rows;
-                    sel: root.home-sel;
-                    choose(i) => { root.choose-row(i); }
+                    HorizontalLayout {
+                        x: 0;
+                        width: self.preferred-width;
+                        spacing: 10px;
+                        for k in root.main-rows: ChipButton {
+                            visible: self.x + self.width <= main-chips.width;
+                            text: root.rows[k].title;
+                            selected: root.home-sel == k;
+                            clicked => { root.choose-row(k); }
+                        }
+                    }
                 }
                 // Nome dell'utente: apre il menu dell'account (per ora solo Esci; le impostazioni verranno qui).
                 user-btn := Rectangle {
