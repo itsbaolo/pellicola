@@ -696,7 +696,31 @@ component HomeRow inherits Rectangle {
     }
 }
 
-// Home: banner centrato in stile Apple TV, filtri che restano in alto, righe o griglia nella stessa pagina.
+// Filtri della home, una chip per riga. Con molti generi non ci stanno: la fila scorre
+// (trascinando, touchpad o Maiusc+rotella).
+component Chips inherits Flickable {
+    in property <[Row]> rows;
+    in property <int> sel;
+    in property <bool> centered;
+    callback choose(int);
+    height: 36px;
+    content-width: chips.width;
+    chips := HorizontalLayout {
+        width: max(self.preferred-width, root.width);
+        height: 36px;
+        spacing: 10px;
+        alignment: root.centered ? LayoutAlignment.center : LayoutAlignment.start;
+        for r[i] in root.rows: Rectangle {
+            width: label.preferred-width + 36px;
+            border-radius: 18px;
+            background: root.sel == i ? Theme.accent : ta.has-hover ? #ffffff2e : #ffffff17;
+            label := Text { text: r.title; color: root.sel == i ? Theme.on-accent : Theme.text; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+            ta := TouchArea { mouse-cursor: pointer; clicked => { root.choose(i); } }
+        }
+    }
+}
+
+// Home: banner centrato in stile Apple TV, filtri sotto il banner, righe o griglia nella stessa pagina.
 // Per restare leggera crea solo le righe vicine allo schermo (le altre nascono scorrendo).
 component Home inherits Rectangle {
     in property <[Movie]> movies;
@@ -709,10 +733,11 @@ component Home inherits Rectangle {
     in property <length> view-h;
     callback open(string);
     callback play(string, float);
-    callback scroll-to(length);
+    callback choose(int);
 
-    property <int> sel: -1;
-    property <length> hero-h: 580px;
+    // riga scelta nei filtri (-1: tutte le righe)
+    in property <int> sel: -1;
+    out property <length> hero-h: 580px;
     property <length> bar-h: 60px;
     property <length> top: root.hero-h + root.bar-h;
     property <length> row-h: 346px;
@@ -725,12 +750,6 @@ component Home inherits Rectangle {
         + (root.sel < 0 ? root.rows.length * root.row-h : 44px + ceil(root.count / root.cols) * (root.ch + root.gap)) + 30px;
     property <Movie> hero: root.movies[root.hero-index];
     height: root.h;
-
-    function choose(i: int) {
-        root.sel = i;
-        // se la pagina è scorsa, si riparte dall'inizio dei risultati senza perdere il banner sopra
-        if root.scroll-y > root.hero-h { root.scroll-to(root.hero-h); }
-    }
 
     // banner (posizione esplicita: senza, Slint lo centra nella pagina)
     Rectangle {
@@ -813,40 +832,15 @@ component Home inherits Rectangle {
         }
     }
 
-    // filtri: sotto il banner, poi restano fissi in cima mentre scorri
-    Rectangle {
-        y: max(root.hero-h, root.scroll-y);
-        height: root.bar-h;
-        background: root.scroll-y > root.hero-h ? Theme.bg : transparent;
-        drop-shadow-blur: root.scroll-y > root.hero-h ? 12px : 0;
-        drop-shadow-color: #00000090;
-        // con molti generi le chip non ci stanno: la fila scorre (trascinando, touchpad o Maiusc+rotella)
-        Flickable {
-            x: 32px;
-            width: root.width - 64px;
-            content-width: chips.width;
-            chips := HorizontalLayout {
-                y: 12px;
-                width: max(self.preferred-width, root.width - 64px);
-                height: 36px;
-                spacing: 10px;
-                alignment: center;
-                Rectangle {
-                    width: 76px;
-                    border-radius: 18px;
-                    background: root.sel == -1 ? Theme.accent : #ffffff17;
-                    Text { text: "Home"; color: root.sel == -1 ? Theme.on-accent : Theme.text; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
-                    TouchArea { mouse-cursor: pointer; clicked => { root.choose(-1); } }
-                }
-                for r[i] in root.rows: Rectangle {
-                    width: label.preferred-width + 36px;
-                    border-radius: 18px;
-                    background: root.sel == i ? Theme.accent : #ffffff17;
-                    label := Text { text: r.title; color: root.sel == i ? Theme.on-accent : Theme.text; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
-                    TouchArea { mouse-cursor: pointer; clicked => { root.choose(i); } }
-                }
-            }
-        }
+    // filtri sotto il banner; scorrendo oltre il banner passano nella barra in alto (AppWindow)
+    Chips {
+        x: 32px;
+        y: root.hero-h + 12px;
+        width: root.width - 64px;
+        centered: true;
+        rows: root.rows;
+        sel: root.sel;
+        choose(i) => { root.choose(i); }
     }
 }
 // ===== fine prototipo (componenti) =====
@@ -879,10 +873,19 @@ export component AppWindow inherits Window {
     in-out property <string> search;
     callback search-changed();
 
-    // Clic su "Pellicola": libreria completa, dall'inizio.
+    // Filtro della home scelto (-1: tutte le righe).
+    in-out property <int> home-sel: -1;
+    function choose-row(i: int) {
+        root.home-sel = i;
+        // se la pagina è scorsa, si riparte dall'inizio dei risultati lasciando il banner sopra
+        if -sv.content-y > home.hero-h { sv.content-y = -home.hero-h; }
+    }
+
+    // Clic su "Pellicola": home con tutte le righe, dall'inizio.
     function go-home() {
         root.detail-open = false;
         root.person-open = false;
+        root.home-sel = -1;
         if root.search != "" {
             root.search = "";
             root.search-changed();
@@ -1003,7 +1006,8 @@ export component AppWindow inherits Window {
                     text <=> root.search;
                     edited => { root.search-changed(); }
                 }
-                Text {
+                // scorrendo oltre il banner, i filtri salgono qui al posto del conteggio
+                if root.search != "" || -sv.content-y <= home.hero-h: Text {
                     text: root.search == "" ? root.status
                         : root.shown.length == 0 ? "Nessun film trovato"
                         : root.shown.length == 1 ? "1 film trovato"
@@ -1012,6 +1016,13 @@ export component AppWindow inherits Window {
                     vertical-alignment: center;
                     horizontal-stretch: 1;
                     overflow: elide;
+                }
+                if root.search == "" && -sv.content-y > home.hero-h: Chips {
+                    horizontal-stretch: 1;
+                    min-width: 0;
+                    rows: root.rows;
+                    sel: root.home-sel;
+                    choose(i) => { root.choose-row(i); }
                 }
                 Text { text: root.user-name; color: Theme.text; vertical-alignment: center; }
                 PillButton { text: "Esci"; clicked => { root.logout(); } }
@@ -1028,9 +1039,10 @@ export component AppWindow inherits Window {
                     hero-image: root.hero-image;
                     hero-text: root.hero-text;
                     scroll-y: -sv.content-y;
+                    sel: root.home-sel;
                     open(id) => { root.open-detail(id); }
                     play(id, start) => { root.play(id, start); }
-                    scroll-to(y) => { sv.content-y = -y; }
+                    choose(i) => { root.choose-row(i); }
                 }
                 lib := VerticalLayout {
                     visible: root.search != "";
