@@ -91,7 +91,11 @@ fn home_rows(items: &[jellyfin::Item], movies: &[Movie]) -> Vec<Row> {
     let started: Vec<bool> = movies.iter().map(|m| m.position > 0.0).collect();
     details::home_rows(items, &started)
         .into_iter()
-        .map(|(title, idx)| Row { title: title.into(), idx: model(idx.into_iter().map(|i| i as i32).collect()) })
+        .map(|(title, all)| {
+            let all: Vec<i32> = all.into_iter().map(|i| i as i32).collect();
+            // la riga ne mostra al massimo 20: oltre si apre il filtro
+            Row { title: title.into(), idx: model(all.iter().take(20).copied().collect()), all: model(all) }
+        })
         .collect()
 }
 
