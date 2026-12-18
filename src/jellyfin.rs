@@ -200,6 +200,9 @@ pub struct MediaStream {
 pub struct UserData {
     #[serde(default)]
     pub playback_position_ticks: i64,
+    /// Film già visto fino in fondo.
+    #[serde(default)]
+    pub played: bool,
 }
 
 #[derive(Deserialize)]
@@ -473,7 +476,7 @@ mod tests {
         let film = movies(&sessione(url), "dev1").unwrap();
         assert_eq!(film.len(), 2);
         assert_eq!(film[0].production_year, Some(1979));
-        assert_eq!(film[0].user_data, Some(UserData { playback_position_ticks: 600000000 }));
+        assert_eq!(film[0].user_data, Some(UserData { playback_position_ticks: 600000000, played: false }));
         assert_eq!(film[1].run_time_ticks, None);
         let req = server.join().unwrap();
         assert!(req.starts_with("GET /Users/u1/Items?IncludeItemTypes=Movie"));
