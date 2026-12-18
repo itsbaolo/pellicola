@@ -902,18 +902,22 @@ component HomeD inherits Rectangle {
     in property <string> hero-text;
     // quanto è scorsa la pagina (per tenere fissi i filtri)
     in property <length> scroll-y;
+    // variante E: banner Apple TV centrato a tutta altezza e locandine grandi senza testo
+    in property <bool> apple: false;
     callback open(string);
     callback play(string, float);
     callback scroll-to(length);
 
     property <int> sel: -1;
-    property <length> hero-h: 480px;
+    property <length> hero-h: root.apple ? 580px : 480px;
     property <length> bar-h: 60px;
     property <length> gap: 22px;
-    property <int> cols: max(1, floor((root.width - 64px + root.gap) / (160px + root.gap)));
+    property <length> cw: root.apple ? 190px : 160px;
+    property <length> ch: root.apple ? 285px : 290px;
+    property <int> cols: max(1, floor((root.width - 64px + root.gap) / (root.cw + root.gap)));
     property <int> count: root.sel < 0 ? 0 : root.rows[root.sel].idx.length;
     out property <length> h: root.hero-h + root.bar-h
-        + (root.sel < 0 ? root.rows.length * 346px : 44px + ceil(root.count / root.cols) * (290px + root.gap)) + 30px;
+        + (root.sel < 0 ? root.rows.length * 346px : 44px + ceil(root.count / root.cols) * (root.ch + root.gap)) + 30px;
     property <Movie> hero: root.movies[root.hero-index];
 
     function choose(i: int) {
@@ -927,9 +931,37 @@ component HomeD inherits Rectangle {
         height: root.hero-h;
         clip: true;
         Image { source: root.hero-image; width: 100%; height: 100%; image-fit: cover; }
-        Rectangle { background: @linear-gradient(90deg, Theme.bg 0%, #0e0f13c0 35%, transparent 75%); }
-        Rectangle { background: @linear-gradient(180deg, transparent 55%, Theme.bg 100%); }
-        VerticalLayout {
+        if !root.apple: Rectangle { background: @linear-gradient(90deg, Theme.bg 0%, #0e0f13c0 35%, transparent 75%); }
+        if !root.apple: Rectangle { background: @linear-gradient(180deg, transparent 55%, Theme.bg 100%); }
+        if root.apple: Rectangle { background: @linear-gradient(180deg, #0e0f1380 0%, transparent 25%, transparent 40%, Theme.bg 100%); }
+        if root.apple: VerticalLayout {
+            alignment: end;
+            padding-bottom: 44px;
+            spacing: 12px;
+            Text { text: root.hero.position > 0 ? "CONTINUA A GUARDARE" : "IN EVIDENZA"; color: Theme.accent; font-size: 13px; font-weight: 700; letter-spacing: 2px; horizontal-alignment: center; }
+            Text { text: root.hero.title; color: white; font-size: 60px; font-weight: 800; horizontal-alignment: center; overflow: elide; }
+            Text {
+                text: root.hero.year + "  ·  " + floor(root.hero.duration / 3600) + " h " + floor(mod(root.hero.duration, 3600) / 60) + " min";
+                color: #ffffffb0;
+                font-size: 15px;
+                horizontal-alignment: center;
+            }
+            HorizontalLayout {
+                alignment: center;
+                Text { text: root.hero-text; width: min(680px, root.width - 64px); color: #ffffffd8; font-size: 15px; wrap: word-wrap; max-height: 44px; overflow: elide; horizontal-alignment: center; }
+            }
+            HorizontalLayout {
+                alignment: center;
+                spacing: 12px;
+                PillButton {
+                    primary: true;
+                    text: root.hero.position > 0 ? "▶  Riprendi" : "▶  Guarda";
+                    clicked => { root.play(root.hero.id, root.hero.position); }
+                }
+                PillButton { text: "Dettagli"; clicked => { root.open(root.hero.id); } }
+            }
+        }
+        if !root.apple: VerticalLayout {
             x: 32px;
             width: min(600px, parent.width - 64px);
             alignment: end;
@@ -975,6 +1007,7 @@ component HomeD inherits Rectangle {
         width: root.width - 64px;
         spacing: 24px;
         for r in root.rows: HomeRow {
+            big: root.apple;
             title: r.title;
             idx: r.idx;
             movies: root.movies;
@@ -990,11 +1023,13 @@ component HomeD inherits Rectangle {
             font-size: 20px;
             font-weight: 700;
         }
-        for i[n] in root.rows[root.sel].idx: MovieCard {
-            x: 32px + mod(n, root.cols) * (160px + root.gap);
-            y: root.hero-h + root.bar-h + 44px + floor(n / root.cols) * (290px + root.gap);
-            movie: root.movies[i];
-            clicked => { root.open(root.movies[i].id); }
+        for i[n] in root.rows[root.sel].idx: Rectangle {
+            x: 32px + mod(n, root.cols) * (root.cw + root.gap);
+            y: root.hero-h + root.bar-h + 44px + floor(n / root.cols) * (root.ch + root.gap);
+            width: root.cw;
+            height: root.ch;
+            if !root.apple: MovieCard { x: 0; y: 0; movie: root.movies[i]; clicked => { root.open(root.movies[i].id); } }
+            if root.apple: PosterCard { x: 0; y: 0; movie: root.movies[i]; clicked => { root.open(root.movies[i].id); } }
         }
     }
 
@@ -1008,9 +1043,10 @@ component HomeD inherits Rectangle {
         HorizontalLayout {
             x: 32px;
             y: 12px;
+            width: root.width - 64px;
             height: 36px;
             spacing: 10px;
-            alignment: start;
+            alignment: root.apple ? LayoutAlignment.center : LayoutAlignment.start;
             Rectangle {
                 width: 76px;
                 border-radius: 18px;
@@ -1055,7 +1091,7 @@ export component AppWindow inherits Window {
     in property <int> hero-index: -1;
     in property <image> hero-image;
     in property <string> hero-text;
-    in-out property <int> variant: 3;
+    in-out property <int> variant: 4;
     in-out property <string> search;
     callback search-changed();
 
@@ -1198,7 +1234,21 @@ export component AppWindow inherits Window {
             }
             sv := ScrollView {
                 content-height: (root.search != "" ? lib.preferred-height
-                    : root.variant == 0 ? home-a.h : root.variant == 1 ? home-b.h : root.variant == 2 ? home-c.h : home-d.h) + 40px;
+                    : root.variant == 0 ? home-a.h : root.variant == 1 ? home-b.h : root.variant == 2 ? home-c.h : root.variant == 3 ? home-d.h : home-e.h) + 40px;
+                home-e := HomeD {
+                    apple: true;
+                    visible: root.search == "" && root.variant == 4;
+                    width: sv.visible-width;
+                    movies: root.movies;
+                    rows: root.rows;
+                    hero-index: root.hero-index;
+                    hero-image: root.hero-image;
+                    hero-text: root.hero-text;
+                    scroll-y: -sv.content-y;
+                    open(id) => { root.open-detail(id); }
+                    play(id, start) => { root.play(id, start); }
+                    scroll-to(y) => { sv.content-y = -y; }
+                }
                 home-d := HomeD {
                     visible: root.search == "" && root.variant == 3;
                     width: sv.visible-width;
@@ -1276,7 +1326,7 @@ export component AppWindow inherits Window {
         drop-shadow-blur: 16px;
         drop-shadow-color: #000000a0;
         Text {
-            text: root.variant == 0 ? "A · Netflix" : root.variant == 1 ? "B · Apple TV" : root.variant == 2 ? "C · Filtri" : "D · Netflix + filtri";
+            text: root.variant == 0 ? "A · Netflix" : root.variant == 1 ? "B · Apple TV" : root.variant == 2 ? "C · Filtri" : root.variant == 3 ? "D · Netflix + filtri" : "E · Apple + filtri";
             color: white;
             font-weight: 600;
             horizontal-alignment: center;
@@ -1286,13 +1336,13 @@ export component AppWindow inherits Window {
             x: 0;
             width: 56px;
             Text { text: "◀"; color: white; horizontal-alignment: center; vertical-alignment: center; }
-            TouchArea { mouse-cursor: pointer; clicked => { root.variant = mod(root.variant + 3, 4); } }
+            TouchArea { mouse-cursor: pointer; clicked => { root.variant = mod(root.variant + 4, 5); } }
         }
         Rectangle {
             x: parent.width - 56px;
             width: 56px;
             Text { text: "▶"; color: white; horizontal-alignment: center; vertical-alignment: center; }
-            TouchArea { mouse-cursor: pointer; clicked => { root.variant = mod(root.variant + 1, 4); } }
+            TouchArea { mouse-cursor: pointer; clicked => { root.variant = mod(root.variant + 1, 5); } }
         }
     }
 
