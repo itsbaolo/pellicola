@@ -346,6 +346,32 @@ mod tests {
     }
 
     #[test]
+    fn righe_della_home() {
+        let items: Vec<Item> = (0..6)
+            .map(|i| {
+                let genres = if i < 5 { r#"["Dramma"]"# } else { r#"["Horror"]"# };
+                film(&format!(
+                    r#"{{"Id":"{i}","Name":"F{i}","ProductionYear":{},"DateCreated":"2026-0{}-01T00:00:00Z","Genres":{genres}}}"#,
+                    2000 + i,
+                    9 - i
+                ))
+            })
+            .collect();
+        let started = [false, true, false, false, false, false];
+        let rows = home_rows(&items, &started);
+        let titles: Vec<&str> = rows.iter().map(|(t, _)| t.as_str()).collect();
+        // Horror ha un solo film: niente riga.
+        assert_eq!(titles, ["Continua a guardare", "Aggiunti di recente", "Ultime uscite", "Dramma"]);
+        assert_eq!(rows[0].1, [1]);
+        assert_eq!(rows[1].1, [0, 1, 2, 3, 4, 5]);
+        // senza PremiereDate vale l'anno: dal più recente
+        assert_eq!(rows[2].1, [5, 4, 3, 2, 1, 0]);
+        assert_eq!(rows[3].1, [0, 1, 2, 3, 4]);
+        // nessun film iniziato: la riga sparisce
+        assert_eq!(home_rows(&items, &[false; 6])[0].0, "Aggiunti di recente");
+    }
+
+    #[test]
     fn durata_e_orario() {
         assert_eq!(duration(Some(83670260000)), "2 h 19 min");
         assert_eq!(duration(Some(36_000_000_000)), "1 h");
