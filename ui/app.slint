@@ -1040,10 +1040,14 @@ component HomeD inherits Rectangle {
         background: root.scroll-y > root.hero-h ? Theme.bg : transparent;
         drop-shadow-blur: root.scroll-y > root.hero-h ? 12px : 0;
         drop-shadow-color: #00000090;
-        HorizontalLayout {
+        // con molti generi le chip non ci stanno: la fila scorre (trascinando, touchpad o Maiusc+rotella)
+        Flickable {
             x: 32px;
-            y: 12px;
             width: root.width - 64px;
+            content-width: chips.width;
+            chips := HorizontalLayout {
+            y: 12px;
+            width: max(self.preferred-width, root.width - 64px);
             height: 36px;
             spacing: 10px;
             alignment: root.apple ? LayoutAlignment.center : LayoutAlignment.start;
@@ -1060,6 +1064,7 @@ component HomeD inherits Rectangle {
                 background: root.sel == i ? Theme.accent : #ffffff17;
                 label := Text { text: r.title; color: root.sel == i ? Theme.on-accent : Theme.text; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
                 TouchArea { mouse-cursor: pointer; clicked => { root.choose(i); } }
+            }
             }
         }
     }
