@@ -438,6 +438,42 @@ mod tests {
     }
 
     #[test]
+    fn righe_consigliati_visti_decenni_attori() {
+        let actor = |id: &str| format!(r#"{{"Id":"{id}","Name":"Attore {id}","Type":"Actor"}}"#);
+        let items: Vec<Item> = (0..6)
+            .map(|i| {
+                // A in tutti, B nei primi 3, C solo nel primo; il film 2 è già visto
+                let mut cast = vec![actor("A")];
+                if i < 3 {
+                    cast.push(actor("B"));
+                }
+                if i == 0 {
+                    cast.push(actor("C"));
+                }
+                film(&format!(
+                    r#"{{"Id":"{i}","Name":"F{i}","ProductionYear":{},"CommunityRating":{},
+                        "UserData":{{"Played":{}}},"People":[{}]}}"#,
+                    1990 + i,
+                    5 + i,
+                    i == 2,
+                    cast.join(",")
+                ))
+            })
+            .collect();
+        let rows = home_rows(&items, &[false; 6]);
+        let row = |t: &str| rows.iter().find(|(title, _)| title == t).map(|(_, v)| v.clone());
+        // più votati prima, il film visto escluso
+        assert_eq!(row("Consigliati").unwrap(), [5, 4, 3, 1, 0]);
+        assert_eq!(row("Non ancora visti").unwrap(), [0, 1, 3, 4, 5]);
+        // 1990-1995: sei film negli anni 90, dal più recente
+        assert_eq!(row("Anni 90").unwrap(), [5, 4, 3, 2, 1, 0]);
+        // meno di 3 attori con 3 film: la soglia scende a 2; C ha un solo film
+        assert_eq!(row("Con Attore A").unwrap(), [5, 4, 3, 2, 1, 0]);
+        assert_eq!(row("Con Attore B").unwrap(), [2, 1, 0]);
+        assert_eq!(row("Con Attore C"), None);
+    }
+
+    #[test]
     fn durata_e_orario() {
         assert_eq!(duration(Some(83670260000)), "2 h 19 min");
         assert_eq!(duration(Some(36_000_000_000)), "1 h");
