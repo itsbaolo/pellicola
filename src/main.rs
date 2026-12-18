@@ -86,6 +86,26 @@ fn fill_detail(d: &mut Detail, it: &jellyfin::Item) {
     d.loading = false;
 }
 
+/// PROTOTIPO home: righe di indici dentro `movies` (Continua, Novità finte, i 4 generi più grandi).
+fn home_rows(items: &[jellyfin::Item], movies: &[Movie]) -> Vec<Row> {
+    let row = |title: &str, idx: Vec<usize>| Row { title: title.into(), idx: model(idx.into_iter().take(20).map(|i| i as i32).collect()) };
+    let mut rows = vec![
+        row("Continua a guardare", (0..movies.len()).filter(|&i| movies[i].position > 0.0).collect()),
+        // finto: manca DateCreated, qui sono gli ultimi in ordine alfabetico
+        row("Aggiunti di recente", (0..movies.len()).rev().collect()),
+    ];
+    let mut by_genre: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (i, it) in items.iter().enumerate() {
+        for g in &it.genres {
+            by_genre.entry(g.as_str()).or_default().push(i);
+        }
+    }
+    let mut genres: Vec<_> = by_genre.into_iter().filter(|(_, v)| v.len() >= 5).collect();
+    genres.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(a.0.cmp(b.0)));
+    rows.extend(genres.into_iter().take(4).map(|(g, v)| row(g, v)));
+    rows
+}
+
 /// Scarica l'elenco dei film e poi, una alla volta, le locandine.
 fn load_movies(ui: &AppWindow) {
     let Some(s) = jellyfin::load_session() else { return };
@@ -95,16 +115,41 @@ fn load_movies(ui: &AppWindow) {
         let dev = jellyfin::device_id();
         let items = jellyfin::movies(&s, &dev);
         let ids: Vec<String> = items.iter().flatten().map(|m| m.id.clone()).collect();
+        // PROTOTIPO home: film in evidenza (primo iniziato, altrimenti il quarto, che sotto viene segnato iniziato)
+        let hero = items.as_ref().ok().and_then(|v| {
+            let i = v.iter().position(|m| m.user_data.as_ref().is_some_and(|u| u.playback_position_ticks > 0)).unwrap_or(3);
+            v.get(i).map(|m| (i, m.id.clone()))
+        });
+        let hero_i = hero.as_ref().map(|h| h.0);
         let _ = weak.upgrade_in_event_loop(move |ui| match items {
             Ok(items) => {
                 ui.set_status(format!("{} film", items.len()).into());
                 PEOPLE.set(index_people(&items));
-                let all = model(items.iter().map(to_movie).collect());
+                let mut movies: Vec<Movie> = items.iter().map(to_movie).collect();
+                // PROTOTIPO: dati finti solo a schermo, mai inviati al server
+                if !movies.iter().any(|m| m.position > 0.0) {
+                    for i in [3, 10, 17, 24] {
+                        if let Some(m) = movies.get_mut(i) {
+                            m.position = m.duration * 0.4;
+                        }
+                    }
+                }
+                ui.set_rows(model(home_rows(&items, &movies)));
+                if let Some(i) = hero_i {
+                    ui.set_hero_index(i as i32);
+                    ui.set_hero_text(items[i].overview.clone().unwrap_or_default().into());
+                }
+                let all = model(movies);
                 ui.set_shown(shown_model(&ui, all.clone()));
                 ui.set_movies(all);
             }
             Err(e) => ui.set_status(e.into()),
         });
+        if let Some((_, id)) = hero
+            && let Some(buf) = jellyfin::image(&s, &dev, &id, "Backdrop", 1280).ok().and_then(|b| decode(&b))
+        {
+            let _ = weak.upgrade_in_event_loop(move |ui| ui.set_hero_image(slint::Image::from_rgb8(buf)));
+        }
         for id in ids {
             // Film senza locandina: resta il riquadro con il titolo.
             let Some(buf) = jellyfin::image(&s, &dev, &id, "Primary", 240).ok().and_then(|b| decode(&b)) else { continue };

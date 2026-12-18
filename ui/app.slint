@@ -582,6 +582,319 @@ component PersonPage inherits Rectangle {
     }
 }
 
+// ===== PROTOTIPO home (ticket 06 della mappa): tre varianti, da buttare dopo la scelta =====
+// Dati finti: se nessun film è iniziato, Rust ne segna 4 come iniziati (solo a schermo).
+export struct Row {
+    title: string,
+    // indici dentro `movies`: le locandine che arrivano dopo si vedono anche qui
+    idx: [int],
+}
+
+// Locandina grande senza testo (variante B): il titolo compare al passaggio.
+component PosterCard inherits Rectangle {
+    in property <Movie> movie;
+    callback clicked();
+    width: 190px;
+    height: 285px;
+    border-radius: 10px;
+    clip: true;
+    background: Theme.surface;
+    if root.movie.poster.width == 0: Text {
+        width: parent.width - 20px;
+        height: 100%;
+        text: root.movie.title;
+        color: Theme.muted;
+        wrap: word-wrap;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    Image { source: root.movie.poster; width: 100%; height: 100%; image-fit: cover; }
+    Rectangle {
+        background: ta.has-hover ? @linear-gradient(180deg, transparent 55%, #000000d8 100%) : transparent;
+    }
+    if ta.has-hover: Text {
+        x: 12px;
+        y: parent.height - 40px;
+        width: parent.width - 24px;
+        text: root.movie.title;
+        color: white;
+        font-weight: 700;
+        overflow: elide;
+    }
+    if root.movie.duration > 0 && root.movie.position > 0: Rectangle {
+        x: 0;
+        y: parent.height - 5px;
+        height: 5px;
+        width: parent.width * min(1, root.movie.position / root.movie.duration);
+        background: Theme.accent;
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// Riga che scorre in orizzontale: frecce ai bordi e rotella orizzontale (o touchpad).
+// La rotella verticale non è presa dalla riga, così la pagina scorre.
+component HomeRow inherits Rectangle {
+    in property <string> title;
+    in property <[int]> idx;
+    in property <[Movie]> movies;
+    in property <bool> big: false;
+    callback clicked(string);
+
+    property <length> pitch: root.big ? 212px : 182px;
+    property <length> max-off: max(0px, root.idx.length * root.pitch - 22px - root.width);
+    property <length> off: 0px;
+    height: 322px;
+
+    Text { text: root.title; color: Theme.text; font-size: 20px; font-weight: 700; }
+    TouchArea {
+        y: 32px;
+        height: 290px;
+        scroll-event(e) => {
+            if e.delta-x == 0 { return reject; }
+            root.off = clamp(root.off + e.delta-x, -root.max-off, 0px);
+            accept
+        }
+        Rectangle {
+            clip: true;
+            for i[n] in root.idx: Rectangle {
+                x: root.off + n * root.pitch;
+                width: root.pitch;
+                animate x { duration: 220ms; easing: ease-out; }
+                if !root.big: MovieCard {
+                    x: 0;
+                    movie: root.movies[i];
+                    clicked => { root.clicked(root.movies[i].id); }
+                }
+                if root.big: PosterCard {
+                    x: 0;
+                    movie: root.movies[i];
+                    clicked => { root.clicked(root.movies[i].id); }
+                }
+            }
+        }
+    }
+    if root.off < 0px: Rectangle {
+        x: 0;
+        y: 32px;
+        width: 44px;
+        height: 290px;
+        background: @linear-gradient(90deg, #000000b0, transparent);
+        Text { text: "‹"; color: white; font-size: 40px; horizontal-alignment: center; vertical-alignment: center; }
+        TouchArea { mouse-cursor: pointer; clicked => { root.off = min(0px, root.off + 3 * root.pitch); } }
+    }
+    if root.off > -root.max-off: Rectangle {
+        x: parent.width - 44px;
+        y: 32px;
+        width: 44px;
+        height: 290px;
+        background: @linear-gradient(270deg, #000000b0, transparent);
+        Text { text: "›"; color: white; font-size: 40px; horizontal-alignment: center; vertical-alignment: center; }
+        TouchArea { mouse-cursor: pointer; clicked => { root.off = max(-root.max-off, root.off - 3 * root.pitch); } }
+    }
+}
+
+// Variante A, stile Netflix: banner a sinistra con sfondo, poi righe con titolo sotto le locandine.
+component HomeA inherits Rectangle {
+    in property <[Movie]> movies;
+    in property <[Row]> rows;
+    in property <int> hero-index;
+    in property <image> hero-image;
+    in property <string> hero-text;
+    callback open(string);
+    callback play(string, float);
+    out property <length> h: 400px + root.rows.length * 346px + 30px;
+    property <Movie> hero: root.movies[root.hero-index];
+
+    Rectangle {
+        height: 400px;
+        clip: true;
+        Image { source: root.hero-image; width: 100%; height: 100%; image-fit: cover; }
+        Rectangle { background: @linear-gradient(90deg, Theme.bg 0%, #0e0f13b0 45%, transparent 85%); }
+        Rectangle { background: @linear-gradient(180deg, transparent 60%, Theme.bg 100%); }
+        VerticalLayout {
+            x: 32px;
+            width: min(560px, parent.width - 64px);
+            alignment: end;
+            padding-bottom: 36px;
+            spacing: 10px;
+            Text { text: root.hero.title; color: Theme.text; font-size: 40px; font-weight: 800; overflow: elide; }
+            Text { text: root.hero-text; color: Theme.text; font-size: 15px; wrap: word-wrap; max-height: 66px; overflow: elide; }
+            HorizontalLayout {
+                spacing: 12px;
+                alignment: start;
+                PillButton {
+                    primary: true;
+                    text: root.hero.position > 0 ? "▶  Riprendi" : "▶  Guarda";
+                    clicked => { root.play(root.hero.id, root.hero.position); }
+                }
+                PillButton { text: "Dettagli"; clicked => { root.open(root.hero.id); } }
+            }
+        }
+    }
+    VerticalLayout {
+        x: 32px;
+        y: 424px;
+        width: root.width - 64px;
+        spacing: 24px;
+        for r in root.rows: HomeRow {
+            title: r.title;
+            idx: r.idx;
+            movies: root.movies;
+            clicked(id) => { root.open(id); }
+        }
+    }
+}
+
+// Variante B, stile Apple TV: una sola immagine grande al centro, locandine senza testo.
+component HomeB inherits Rectangle {
+    in property <[Movie]> movies;
+    in property <[Row]> rows;
+    in property <int> hero-index;
+    in property <image> hero-image;
+    in property <string> hero-text;
+    callback open(string);
+    callback play(string, float);
+    out property <length> h: 540px + root.rows.length * 350px + 30px;
+    property <Movie> hero: root.movies[root.hero-index];
+
+    Rectangle {
+        height: 540px;
+        clip: true;
+        Image { source: root.hero-image; width: 100%; height: 100%; image-fit: cover; }
+        Rectangle { background: @linear-gradient(180deg, #0e0f1380 0%, transparent 30%, transparent 45%, Theme.bg 100%); }
+        VerticalLayout {
+            alignment: end;
+            padding-bottom: 48px;
+            spacing: 12px;
+            Text {
+                text: root.hero.title;
+                color: white;
+                font-size: 58px;
+                font-weight: 800;
+                horizontal-alignment: center;
+                overflow: elide;
+            }
+            Text {
+                text: root.hero-text;
+                color: #ffffffd0;
+                font-size: 15px;
+                wrap: word-wrap;
+                max-height: 44px;
+                overflow: elide;
+                horizontal-alignment: center;
+            }
+            HorizontalLayout {
+                alignment: center;
+                spacing: 12px;
+                PillButton {
+                    primary: true;
+                    text: root.hero.position > 0 ? "▶  Riprendi" : "▶  Guarda";
+                    clicked => { root.play(root.hero.id, root.hero.position); }
+                }
+                PillButton { text: "ⓘ"; clicked => { root.open(root.hero.id); } }
+            }
+        }
+    }
+    VerticalLayout {
+        x: 48px;
+        y: 560px;
+        width: root.width - 96px;
+        spacing: 28px;
+        for r in root.rows: HomeRow {
+            big: true;
+            title: r.title;
+            idx: r.idx;
+            movies: root.movies;
+            clicked(id) => { root.open(id); }
+        }
+    }
+}
+
+// Variante C, filtri in cima: niente banner, "Continua a guardare" in carte larghe e griglia filtrabile.
+component HomeC inherits Rectangle {
+    in property <[Movie]> movies;
+    in property <[Row]> rows;
+    callback open(string);
+    property <int> sel: -1;
+    property <length> gap: 22px;
+    property <int> cols: max(1, floor((root.width - 64px + root.gap) / (160px + root.gap)));
+    property <int> count: root.sel < 0 ? root.movies.length : root.rows[root.sel].idx.length;
+    property <length> top: root.sel < 0 ? 56px + 250px : 56px + 20px;
+    out property <length> h: root.top + ceil(root.count / root.cols) * (290px + root.gap) + 30px;
+
+    // chip: Tutto + una per riga
+    HorizontalLayout {
+        x: 32px;
+        y: 8px;
+        height: 36px;
+        spacing: 10px;
+        alignment: start;
+        Rectangle {
+            width: 70px;
+            border-radius: 18px;
+            background: root.sel == -1 ? Theme.accent : #ffffff17;
+            Text { text: "Tutto"; color: root.sel == -1 ? Theme.on-accent : Theme.text; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+            TouchArea { mouse-cursor: pointer; clicked => { root.sel = -1; } }
+        }
+        for r[i] in root.rows: Rectangle {
+            width: label.preferred-width + 36px;
+            border-radius: 18px;
+            background: root.sel == i ? Theme.accent : #ffffff17;
+            label := Text { text: r.title; color: root.sel == i ? Theme.on-accent : Theme.text; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+            TouchArea { mouse-cursor: pointer; clicked => { root.sel = i; } }
+        }
+    }
+    // carte larghe delle righe "Continua a guardare" (solo con "Tutto")
+    if root.sel < 0: Rectangle {
+        x: 32px;
+        y: 56px;
+        width: root.width - 64px;
+        height: 240px;
+        Text { text: "Continua a guardare"; color: Theme.text; font-size: 20px; font-weight: 700; }
+        HorizontalLayout {
+            y: 34px;
+            height: 170px;
+            spacing: 16px;
+            alignment: start;
+            for i in root.rows[0].idx: Rectangle {
+                width: 300px;
+                border-radius: 10px;
+                clip: true;
+                background: Theme.surface;
+                Image { source: root.movies[i].poster; width: 100%; height: 100%; image-fit: cover; }
+                Rectangle { background: @linear-gradient(180deg, transparent 40%, #000000e0 100%); }
+                Text { x: 14px; y: parent.height - 38px; width: parent.width - 28px; text: root.movies[i].title; color: white; font-weight: 700; overflow: elide; }
+                Rectangle {
+                    x: 0;
+                    y: parent.height - 5px;
+                    height: 5px;
+                    width: parent.width * min(1, root.movies[i].position / max(1, root.movies[i].duration));
+                    background: Theme.accent;
+                }
+                TouchArea { mouse-cursor: pointer; clicked => { root.open(root.movies[i].id); } }
+            }
+        }
+    }
+    if root.sel < 0: Text { x: 32px; y: 56px + 214px; text: "Tutti i film"; color: Theme.text; font-size: 20px; font-weight: 700; }
+    if root.sel < 0: Rectangle {
+        for m[n] in root.movies: MovieCard {
+            x: 32px + mod(n, root.cols) * (160px + root.gap);
+            y: root.top + 30px + floor(n / root.cols) * (290px + root.gap);
+            movie: m;
+            clicked => { root.open(m.id); }
+        }
+    }
+    if root.sel >= 0: Rectangle {
+        for i[n] in root.rows[root.sel].idx: MovieCard {
+            x: 32px + mod(n, root.cols) * (160px + root.gap);
+            y: root.top + floor(n / root.cols) * (290px + root.gap);
+            movie: root.movies[i];
+            clicked => { root.open(root.movies[i].id); }
+        }
+    }
+}
+// ===== fine prototipo (componenti); proprietà e interruttore sono nella finestra =====
+
 export component AppWindow inherits Window {
     title: "Pellicola";
     preferred-width: 1280px;
@@ -602,6 +915,12 @@ export component AppWindow inherits Window {
     in property <[Movie]> movies;
     // I film che passano la ricerca (filtrati in Rust).
     in property <[Movie]> shown;
+    // PROTOTIPO home: righe, film in evidenza e variante scelta (0 = A, 1 = B, 2 = C)
+    in property <[Row]> rows;
+    in property <int> hero-index: -1;
+    in property <image> hero-image;
+    in property <string> hero-text;
+    in-out property <int> variant: 0;
     in-out property <string> search;
     callback search-changed();
 
@@ -743,8 +1062,39 @@ export component AppWindow inherits Window {
                 PillButton { text: "Esci"; clicked => { root.logout(); } }
             }
             sv := ScrollView {
-                content-height: lib.preferred-height + 40px;
+                content-height: (root.search != "" ? lib.preferred-height
+                    : root.variant == 0 ? home-a.h : root.variant == 1 ? home-b.h : home-c.h) + 40px;
+                home-a := HomeA {
+                    visible: root.search == "" && root.variant == 0;
+                    width: sv.visible-width;
+                    movies: root.movies;
+                    rows: root.rows;
+                    hero-index: root.hero-index;
+                    hero-image: root.hero-image;
+                    hero-text: root.hero-text;
+                    open(id) => { root.open-detail(id); }
+                    play(id, start) => { root.play(id, start); }
+                }
+                home-b := HomeB {
+                    visible: root.search == "" && root.variant == 1;
+                    width: sv.visible-width;
+                    movies: root.movies;
+                    rows: root.rows;
+                    hero-index: root.hero-index;
+                    hero-image: root.hero-image;
+                    hero-text: root.hero-text;
+                    open(id) => { root.open-detail(id); }
+                    play(id, start) => { root.play(id, start); }
+                }
+                home-c := HomeC {
+                    visible: root.search == "" && root.variant == 2;
+                    width: sv.visible-width;
+                    movies: root.movies;
+                    rows: root.rows;
+                    open(id) => { root.open-detail(id); }
+                }
                 lib := VerticalLayout {
+                    visible: root.search != "";
                     x: 32px;
                     y: 8px;
                     width: sv.visible-width - 64px;
@@ -762,6 +1112,39 @@ export component AppWindow inherits Window {
                     }
                 }
             }
+        }
+    }
+
+    // PROTOTIPO: interruttore tra le tre varianti della home
+    if root.logged-in && !root.playing && !root.detail-open && !root.person-open && root.search == "": Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: parent.height - 64px;
+        width: 300px;
+        height: 40px;
+        border-radius: 20px;
+        background: #000000e0;
+        border-width: 1px;
+        border-color: #ffffff40;
+        drop-shadow-blur: 16px;
+        drop-shadow-color: #000000a0;
+        Text {
+            text: root.variant == 0 ? "A · Netflix" : root.variant == 1 ? "B · Apple TV" : "C · Filtri";
+            color: white;
+            font-weight: 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        Rectangle {
+            x: 0;
+            width: 56px;
+            Text { text: "◀"; color: white; horizontal-alignment: center; vertical-alignment: center; }
+            TouchArea { mouse-cursor: pointer; clicked => { root.variant = mod(root.variant + 2, 3); } }
+        }
+        Rectangle {
+            x: parent.width - 56px;
+            width: 56px;
+            Text { text: "▶"; color: white; horizontal-alignment: center; vertical-alignment: center; }
+            TouchArea { mouse-cursor: pointer; clicked => { root.variant = mod(root.variant + 1, 3); } }
         }
     }
 
