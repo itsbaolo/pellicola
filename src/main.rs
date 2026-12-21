@@ -87,10 +87,8 @@ fn fill_detail(d: &mut Detail, it: &jellyfin::Item) {
 }
 
 /// Righe della home per Slint: indici dentro `movies`, così le locandine che arrivano dopo si vedono anche lì.
-fn home_rows(items: &[jellyfin::Item], movies: &[Movie]) -> Vec<Row> {
-    let started: Vec<bool> = movies.iter().map(|m| m.position > 0.0).collect();
-    details::home_rows(items, &started)
-        .into_iter()
+fn home_rows(rows: Vec<(String, Vec<usize>)>) -> Vec<Row> {
+    rows.into_iter()
         .map(|(title, all)| {
             let all: Vec<i32> = all.into_iter().map(|i| i as i32).collect();
             // la riga ne mostra al massimo 20: oltre si apre il filtro
@@ -108,26 +106,21 @@ fn load_movies(ui: &AppWindow) {
         let dev = jellyfin::device_id();
         let items = jellyfin::movies(&s, &dev);
         let ids: Vec<String> = items.iter().flatten().map(|m| m.id.clone()).collect();
-        // PROTOTIPO home: film in evidenza (primo iniziato, altrimenti il quarto, che sotto viene segnato iniziato)
-        let hero = items.as_ref().ok().and_then(|v| {
-            let i = v.iter().position(|m| m.user_data.as_ref().is_some_and(|u| u.playback_position_ticks > 0)).unwrap_or(3);
-            v.get(i).map(|m| (i, m.id.clone()))
-        });
-        let hero_i = hero.as_ref().map(|h| h.0);
+        let rows = items.as_deref().map(details::home_rows).unwrap_or_default();
+        // Film in evidenza: il primo della prima riga (iniziato, altrimenti consigliato).
+        let hero_i = rows.first().and_then(|(_, v)| v.first().copied());
+        let hero = hero_i.map(|i| ids[i].clone());
         let _ = weak.upgrade_in_event_loop(move |ui| match items {
             Ok(items) => {
                 ui.set_status(format!("{} film", items.len()).into());
                 PEOPLE.set(index_people(&items));
-                let mut movies: Vec<Movie> = items.iter().map(to_movie).collect();
-                // PROTOTIPO: dati finti solo a schermo, mai inviati al server
-                if !movies.iter().any(|m| m.position > 0.0) {
-                    for i in [3, 10, 17, 24] {
-                        if let Some(m) = movies.get_mut(i) {
-                            m.position = m.duration * 0.4;
-                        }
-                    }
-                }
-                let rows = home_rows(&items, &movies);
+                // Le locandine già scaricate restano: dopo un film l'elenco si ricarica.
+                let poster = |id: &str| find_movie(&ui, id).map(|m| m.poster).unwrap_or_default();
+                let movies: Vec<Movie> = items.iter().map(|it| Movie { poster: poster(&it.id), ..to_movie(it) }).collect();
+                let rows = home_rows(rows);
+                // Le righe possono cambiare (es. nasce "Continua a guardare"): il filtro scelto si ritrova per titolo.
+                let sel = ui.get_rows().row_data(ui.get_home_sel() as usize).map(|r| r.title);
+                ui.set_home_sel(rows.iter().position(|r| Some(&r.title) == sel.as_ref()).map_or(-1, |i| i as i32));
                 // nella barra in alto, scorrendo, restano solo questi filtri
                 let main_rows = ["Continua a guardare", "Aggiunti di recente", "Ultime uscite"];
                 ui.set_main_rows(model(
@@ -135,6 +128,10 @@ fn load_movies(ui: &AppWindow) {
                 ));
                 ui.set_rows(model(rows));
                 if let Some(i) = hero_i {
+                    // film diverso: via lo sfondo del precedente
+                    if ui.get_movies().row_data(ui.get_hero_index() as usize).is_some_and(|m| m.id != movies[i].id) {
+                        ui.set_hero_image(Default::default());
+                    }
                     ui.set_hero_index(i as i32);
                     ui.set_hero_text(items[i].overview.clone().unwrap_or_default().into());
                 }
@@ -144,7 +141,7 @@ fn load_movies(ui: &AppWindow) {
             }
             Err(e) => ui.set_status(e.into()),
         });
-        if let Some((_, id)) = hero
+        if let Some(id) = hero
             && let Some(buf) = jellyfin::image(&s, &dev, &id, "Backdrop", 1280).ok().and_then(|b| decode(&b))
         {
             let _ = weak.upgrade_in_event_loop(move |ui| ui.set_hero_image(slint::Image::from_rgb8(buf)));

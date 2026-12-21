@@ -316,8 +316,9 @@ fn group<K: PartialEq>(groups: &mut Vec<(K, Vec<usize>)>, key: K, i: usize) {
 /// Continua a guardare, Consigliati (i più votati tra i non visti), Aggiunti di recente, Ultime uscite,
 /// Non ancora visti, un genere per riga (almeno 5 film, dal più numeroso), un decennio per riga
 /// (almeno 5 film, dal più recente), fino a 5 attori (vedi sotto). Righe vuote omesse.
-pub fn home_rows(items: &[Item], started: &[bool]) -> Vec<(String, Vec<usize>)> {
+pub fn home_rows(items: &[Item]) -> Vec<(String, Vec<usize>)> {
     let all = 0..items.len();
+    let started = |i: usize| items[i].user_data.as_ref().is_some_and(|u| u.playback_position_ticks > 0);
     let year = |i: usize| items[i].production_year.unwrap_or(0);
     let by_year = |mut v: Vec<usize>| {
         v.sort_by_key(|&i| std::cmp::Reverse(year(i)));
@@ -335,7 +336,7 @@ pub fn home_rows(items: &[Item], started: &[bool]) -> Vec<(String, Vec<usize>)> 
     liked.truncate(20);
 
     let mut rows = vec![
-        ("Continua a guardare".to_string(), all.clone().filter(|&i| started.get(i) == Some(&true)).collect()),
+        ("Continua a guardare".to_string(), all.clone().filter(|&i| started(i)).collect()),
         ("Consigliati".to_string(), liked),
         ("Aggiunti di recente".to_string(), newest(&|it| it.date_created.clone())),
         (
@@ -410,18 +411,19 @@ mod tests {
 
     #[test]
     fn righe_della_home() {
-        let items: Vec<Item> = (0..6)
+        let mut items: Vec<Item> = (0..6)
             .map(|i| {
                 let genres = if i < 5 { r#"["Dramma"]"# } else { r#"["Horror"]"# };
                 film(&format!(
-                    r#"{{"Id":"{i}","Name":"F{i}","ProductionYear":{},"DateCreated":"2026-0{}-01T00:00:00Z","Genres":{genres}}}"#,
+                    r#"{{"Id":"{i}","Name":"F{i}","ProductionYear":{},"DateCreated":"2026-0{}-01T00:00:00Z","Genres":{genres},
+                        "UserData":{{"PlaybackPositionTicks":{}}}}}"#,
                     2000 + i,
-                    9 - i
+                    9 - i,
+                    if i == 1 { 600000000 } else { 0 }
                 ))
             })
             .collect();
-        let started = [false, true, false, false, false, false];
-        let rows = home_rows(&items, &started);
+        let rows = home_rows(&items);
         let titles: Vec<&str> = rows.iter().map(|(t, _)| t.as_str()).collect();
         // Horror ha un solo film: niente riga. Nessun voto: niente Consigliati.
         assert_eq!(
@@ -434,7 +436,8 @@ mod tests {
         assert_eq!(rows[2].1, [5, 4, 3, 2, 1, 0]);
         assert_eq!(rows[4].1, [0, 1, 2, 3, 4]);
         // nessun film iniziato: la riga sparisce
-        assert_eq!(home_rows(&items, &[false; 6])[0].0, "Aggiunti di recente");
+        items[1].user_data = None;
+        assert_eq!(home_rows(&items)[0].0, "Aggiunti di recente");
     }
 
     #[test]
@@ -460,7 +463,7 @@ mod tests {
                 ))
             })
             .collect();
-        let rows = home_rows(&items, &[false; 6]);
+        let rows = home_rows(&items);
         let row = |t: &str| rows.iter().find(|(title, _)| title == t).map(|(_, v)| v.clone());
         // più votati prima, il film visto escluso
         assert_eq!(row("Consigliati").unwrap(), [5, 4, 3, 1, 0]);

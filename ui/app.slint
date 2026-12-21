@@ -582,8 +582,7 @@ component PersonPage inherits Rectangle {
     }
 }
 
-// ===== PROTOTIPO home (ticket 06 della mappa): variante scelta, da rifinire prima di main =====
-// Dati finti: se nessun film è iniziato, Rust ne segna 4 come iniziati (solo a schermo).
+// Riga della home.
 export struct Row {
     title: string,
     // indici dentro `movies`: le locandine che arrivano dopo si vedono anche qui.
@@ -897,7 +896,6 @@ component Home inherits Rectangle {
         choose(i) => { root.choose(i); }
     }
 }
-// ===== fine prototipo (componenti) =====
 
 export component AppWindow inherits Window {
     title: "Pellicola";
@@ -919,7 +917,7 @@ export component AppWindow inherits Window {
     in property <[Movie]> movies;
     // I film che passano la ricerca (filtrati in Rust).
     in property <[Movie]> shown;
-    // PROTOTIPO home: righe e film in evidenza
+    // Home: righe e film in evidenza.
     in property <[Row]> rows;
     // indici in `rows` dei filtri che restano nella barra in alto scorrendo
     in property <[int]> main-rows;
