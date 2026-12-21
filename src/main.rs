@@ -459,6 +459,9 @@ fn show_change(ui: &AppWindow, change: player::Change) {
         Change::Volume(v) => bar.set_volume(v as f32),
         Change::Muted(on) => bar.set_muted(on),
         Change::Loading(on) => bar.set_loading(on),
+        Change::Chapters(list) => {
+            bar.set_chapters(model(list.into_iter().map(|c| Chapter { title: c.title.into(), time: c.time as f32 }).collect()))
+        }
     }
 }
 
@@ -572,6 +575,7 @@ fn main() -> Result<(), slint::PlatformError> {
         bar.set_duration(known.duration);
         bar.set_paused(false);
         bar.set_loading(true);
+        bar.set_chapters(ModelRc::default());
         ui.set_notice("".into());
         ui.set_playing(true);
         let control = player.control();
@@ -672,6 +676,12 @@ fn main() -> Result<(), slint::PlatformError> {
             let args: Vec<SharedString> = args.iter().collect();
             c.command(&args.iter().map(SharedString::as_str).collect::<Vec<_>>());
         }
+    });
+
+    let weak = ui.as_weak();
+    ui.global::<Playback>().on_chapter_at(move |seconds| {
+        let chapters = weak.unwrap().global::<Playback>().get_chapters();
+        chapters.iter().take_while(|c| c.time <= seconds).last().map(|c| c.title).unwrap_or_default()
     });
 
     let result = ui.run();

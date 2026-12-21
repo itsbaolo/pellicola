@@ -46,6 +46,8 @@ pub struct Lib {
     command_async: unsafe extern "C" fn(RawHandle, u64, *const *const c_char) -> c_int,
     wait_event: unsafe extern "C" fn(RawHandle, f64) -> *const Event,
     observe_property: unsafe extern "C" fn(RawHandle, u64, *const c_char, c_int) -> c_int,
+    get_property_string: unsafe extern "C" fn(RawHandle, *const c_char) -> *mut c_char,
+    free: unsafe extern "C" fn(*mut c_void),
     terminate_destroy: unsafe extern "C" fn(RawHandle),
     pub render_create: unsafe extern "C" fn(*mut RawHandle, RawHandle, *mut video::Param) -> c_int,
     pub render_set_update_callback: unsafe extern "C" fn(RawHandle, extern "C" fn(*mut c_void), *mut c_void),
@@ -68,6 +70,8 @@ pub fn lib() -> Result<&'static Lib, String> {
             command_async: *lib.get(b"mpv_command_async\0").map_err(missing)?,
             wait_event: *lib.get(b"mpv_wait_event\0").map_err(missing)?,
             observe_property: *lib.get(b"mpv_observe_property\0").map_err(missing)?,
+            get_property_string: *lib.get(b"mpv_get_property_string\0").map_err(missing)?,
+            free: *lib.get(b"mpv_free\0").map_err(missing)?,
             terminate_destroy: *lib.get(b"mpv_terminate_destroy\0").map_err(missing)?,
             render_create: *lib.get(b"mpv_render_context_create\0").map_err(missing)?,
             render_set_update_callback: *lib.get(b"mpv_render_context_set_update_callback\0").map_err(missing)?,
@@ -98,6 +102,20 @@ impl Handle {
         let mut ptrs: Vec<*const c_char> = owned.iter().map(|a| a.as_ptr()).collect();
         ptrs.push(std::ptr::null());
         unsafe { (lib.command_async)(self.0, 0, ptrs.as_ptr()) };
+    }
+
+    /// Valore di una proprietà (gli elenchi in JSON), vuoto se manca. Aspetta mpv: mai dal thread dell'interfaccia.
+    fn property(self, name: &CStr) -> String {
+        let Ok(lib) = lib() else { return String::new() };
+        unsafe {
+            let p = (lib.get_property_string)(self.0, name.as_ptr());
+            if p.is_null() {
+                return String::new();
+            }
+            let value = CStr::from_ptr(p).to_string_lossy().into_owned();
+            (lib.free)(p as *mut c_void);
+            value
+        }
     }
 
     /// Solo dopo aver liberato l'eventuale contesto di disegno, altrimenti mpv interrompe il programma.
@@ -133,6 +151,24 @@ pub enum Change {
     Volume(f64),
     Muted(bool),
     Loading(bool),
+    Chapters(Vec<Chapter>),
+}
+
+#[derive(Debug, PartialEq, serde::Deserialize)]
+pub struct Chapter {
+    #[serde(default)]
+    pub title: String,
+    /// Inizio, in secondi.
+    pub time: f64,
+}
+
+/// Capitoli dalla proprietà `chapter-list` di mpv; quelli senza nome diventano "Capitolo 3".
+fn chapters(json: &str) -> Vec<Chapter> {
+    let mut list: Vec<Chapter> = serde_json::from_str(json).unwrap_or_default();
+    for (i, c) in list.iter_mut().enumerate().filter(|(_, c)| c.title.trim().is_empty()) {
+        c.title = format!("Capitolo {}", i + 1);
+    }
+    list
 }
 
 /// Proprietà seguite: la posizione nell'elenco (+1) è il numero con cui mpv le rimanda.
@@ -232,6 +268,7 @@ impl Player {
             match ev.id {
                 EVENT_SHUTDOWN => break Ok(pos),
                 EVENT_FILE_LOADED => {
+                    show(Change::Chapters(chapters(&self.h.property(c"chapter-list"))));
                     for (url, title) in subtitles {
                         self.h.command(&["sub-add", url, "auto", title]);
                     }
@@ -270,6 +307,15 @@ impl Player {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capitoli_di_mpv() {
+        let c = |title: &str, time| Chapter { title: title.into(), time };
+        let json = r#"[{"title":"Inizio","time":0.0},{"time":139.5},{"title":" ","time":300.0}]"#;
+        assert_eq!(chapters(json), [c("Inizio", 0.0), c("Capitolo 2", 139.5), c("Capitolo 3", 300.0)]);
+        assert_eq!(chapters("[]"), []);
+        assert_eq!(chapters(""), []); // proprietà non disponibile
+    }
 
     #[test]
     fn cambiamenti_da_mpv() {

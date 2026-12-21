@@ -1,6 +1,12 @@
 // Schermata del player: solo i controlli, il video lo disegna mpv sotto la scena (src/video.rs).
 import { Theme } from "theme.slint";
 
+export struct Chapter {
+    title: string,
+    // inizio, in secondi
+    time: float,
+}
+
 export global Playback {
     // in secondi
     in-out property <float> position;
@@ -14,7 +20,10 @@ export global Playback {
     // "1999 · 2 h 19 min · VM14"
     in property <string> meta;
     in property <string> overview;
+    in property <[Chapter]> chapters;
 
+    // titolo del capitolo a quel secondo, vuoto se il film non ha capitoli
+    pure callback chapter-at(float) -> string;
     // comando di mpv con i suoi argomenti
     callback command([string]);
 
@@ -167,6 +176,13 @@ component Timeline inherits Rectangle {
         background: #ffffff3d;
         clip: true;
         Rectangle { x: 0; width: parent.width * root.shown; background: white; }
+        // stacchi dei capitoli (il primo è l'inizio del film)
+        for c in Playback.chapters: Rectangle {
+            visible: c.time > 1 && c.time < Playback.duration;
+            x: parent.width * c.time / max(1, Playback.duration) - 1px;
+            width: 2px;
+            background: #000000b0;
+        }
     }
     if root.active: Rectangle {
         x: clamp(ta.mouse-x - self.width / 2, 0px, root.width - self.width);
@@ -175,7 +191,12 @@ component Timeline inherits Rectangle {
         height: 30px;
         border-radius: 8px;
         background: #14161be8;
-        tip := Text { text: Playback.clock(root.pointed * Playback.duration); color: Theme.text; font-size: 13px; }
+        property <string> chapter: Playback.chapter-at(root.pointed * Playback.duration);
+        tip := Text {
+            text: Playback.clock(root.pointed * Playback.duration) + (parent.chapter != "" ? "  ·  " + parent.chapter : "");
+            color: Theme.text;
+            font-size: 13px;
+        }
     }
     ta := TouchArea {
         mouse-cursor: pointer;
