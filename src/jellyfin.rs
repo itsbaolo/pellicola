@@ -1,6 +1,7 @@
 //! Accesso alle API REST di un server Jellyfin.
 
 use serde::{Deserialize, Serialize};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 const CLIENT_NAME: &str = "Pellicola";
@@ -58,11 +59,17 @@ pub fn auth_header(device_id: &str, token: Option<&str>) -> String {
     h
 }
 
+/// Un solo client per tutto il programma: riusa le connessioni già aperte.
 fn http_client() -> Result<reqwest::blocking::Client, String> {
-    reqwest::blocking::Client::builder()
+    static CLIENT: OnceLock<reqwest::blocking::Client> = OnceLock::new();
+    if let Some(c) = CLIENT.get() {
+        return Ok(c.clone());
+    }
+    let c = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(15))
         .build()
-        .map_err(|e| format!("Errore interno: {e}"))
+        .map_err(|e| format!("Errore interno: {e}"))?;
+    Ok(CLIENT.get_or_init(|| c).clone())
 }
 
 pub fn login(server: &str, user: &str, password: &str, device_id: &str) -> Result<Session, String> {
