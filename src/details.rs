@@ -34,7 +34,8 @@ pub fn certification(rating: Option<&str>) -> String {
 }
 
 pub fn language(code: Option<&str>) -> String {
-    let name = match code.unwrap_or("") {
+    // "pt-BR" -> "pt"
+    let name = match code.unwrap_or("").split('-').next().unwrap_or("") {
         "ita" | "it" => "Italiano",
         "eng" | "en" => "Inglese",
         "fra" | "fre" | "fr" => "Francese",
@@ -44,6 +45,22 @@ pub fn language(code: Option<&str>) -> String {
         "kor" | "ko" => "Coreano",
         "zho" | "chi" | "zh" => "Cinese",
         "rus" | "ru" => "Russo",
+        "por" | "pt" => "Portoghese",
+        "nld" | "dut" | "nl" => "Olandese",
+        "swe" | "sv" => "Svedese",
+        "nor" | "nob" | "no" | "nb" => "Norvegese",
+        "dan" | "da" => "Danese",
+        "fin" | "fi" => "Finlandese",
+        "pol" | "pl" => "Polacco",
+        "ces" | "cze" | "cs" => "Ceco",
+        "hun" | "hu" => "Ungherese",
+        "ron" | "rum" | "ro" => "Rumeno",
+        "bel" | "be" => "Bielorusso",
+        "kaz" | "kk" => "Kazako",
+        "aze" | "az" => "Azero",
+        "ara" | "ar" => "Arabo",
+        "heb" | "he" => "Ebraico",
+        "tha" | "th" => "Tailandese",
         "" | "und" => "Lingua non indicata",
         other => return other.to_uppercase(),
     };
@@ -72,20 +89,21 @@ fn video(m: &MediaStream) -> String {
     [resolution.as_str(), codec.as_str(), range].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" · ")
 }
 
-fn audio(m: &MediaStream) -> String {
-    let codec = match m.codec.as_deref().unwrap_or("").to_lowercase().as_str() {
+/// "Italiano · Dolby Digital 5.1"
+pub fn audio(lang: Option<&str>, codec: &str, layout: &str) -> String {
+    let codec = match codec.to_lowercase().as_str() {
         "ac3" => "Dolby Digital".to_string(),
         "eac3" => "Dolby Digital+".into(),
         "truehd" => "Dolby TrueHD".into(),
         other => other.to_uppercase(),
     };
-    let layout = match m.channel_layout.as_deref().unwrap_or("") {
+    let layout = match layout {
         "mono" => "Mono".to_string(),
         "stereo" => "Stereo".into(),
         // "5.1(side)" -> "5.1"
         other => other.split('(').next().unwrap_or("").into(),
     };
-    format!("{} · {codec} {layout}", language(m.language.as_deref())).trim_end().to_string()
+    format!("{} · {codec} {layout}", language(lang)).trim_end().to_string()
 }
 
 /// Righe (voce, valore) della scheda tecnica; le voci senza dati non compaiono.
@@ -102,6 +120,10 @@ pub fn facts(item: &Item) -> Vec<(String, String)> {
     if let Some(src) = item.media_sources.first() {
         let streams = |kind: &'static str| src.media_streams.iter().filter(move |m| m.kind == kind);
         rows.push(("Video", streams("Video").next().map(video).unwrap_or_default()));
+        let audio = |m: &MediaStream| {
+            let text = |s: &Option<String>| s.clone().unwrap_or_default();
+            audio(m.language.as_deref(), &text(&m.codec), &text(&m.channel_layout))
+        };
         rows.push(("Audio", streams("Audio").map(audio).collect::<Vec<_>>().join("\n")));
         let mut langs: Vec<String> = Vec::new();
         for l in streams("Subtitle").map(|m| language(m.language.as_deref())) {
