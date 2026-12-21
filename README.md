@@ -100,4 +100,8 @@ I test si lanciano con `cargo test`.
 
 In sviluppo. Per ora solo film e solo Windows; le serie TV non ci sono ancora e non c'è un installer.
 
+## Licenza
+
+Pellicola è software libero, con licenza [GPL-3.0](LICENSE): puoi usarla, modificarla e ridistribuirla, mantenendo la stessa licenza e il codice aperto.
+
 <sub>Progetto personale, non affiliato a Jellyfin.</sub>
