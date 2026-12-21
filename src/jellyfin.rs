@@ -127,6 +127,9 @@ pub struct Item {
     // Date ISO 8601 (si ordinano come testo): uscita del film e aggiunta alla libreria.
     pub premiere_date: Option<String>,
     pub date_created: Option<String>,
+    /// Impronta di ogni immagine, es. {"Primary": "5c1e…"}: cambia quando cambia l'immagine.
+    #[serde(default)]
+    pub image_tags: std::collections::HashMap<String, String>,
     // I campi qui sotto arrivano solo nella richiesta del singolo film (nell'elenco anche trama per
     // il banner, generi e persone per la ricerca).
     pub overview: Option<String>,
@@ -478,13 +481,15 @@ mod tests {
         let (url, server) = fake_server(
             "200 OK",
             r#"{"Items":[{"Id":"m1","Name":"Alien","ProductionYear":1979,"RunTimeTicks":70000000000,
-                "UserData":{"PlaybackPositionTicks":600000000}},{"Id":"m2","Name":"Senza dati"}],"TotalRecordCount":2}"#,
+                "ImageTags":{"Primary":"5c1e"},"UserData":{"PlaybackPositionTicks":600000000}},{"Id":"m2","Name":"Senza dati"}],"TotalRecordCount":2}"#,
         );
         let film = movies(&sessione(url), "dev1").unwrap();
         assert_eq!(film.len(), 2);
         assert_eq!(film[0].production_year, Some(1979));
         assert_eq!(film[0].user_data, Some(UserData { playback_position_ticks: 600000000, played: false }));
+        assert_eq!(film[0].image_tags.get("Primary").map(String::as_str), Some("5c1e"));
         assert_eq!(film[1].run_time_ticks, None);
+        assert!(film[1].image_tags.is_empty());
         let req = server.join().unwrap();
         assert!(req.starts_with("GET /Users/u1/Items?IncludeItemTypes=Movie"));
         assert!(req.contains("CollapseBoxSetItems=false"));

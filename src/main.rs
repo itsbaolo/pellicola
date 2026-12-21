@@ -4,12 +4,14 @@
 mod details;
 mod jellyfin;
 mod player;
+mod posters;
 
 use jellyfin::TICKS_PER_SEC;
 use slint::{Model, ModelRc, Rgb8Pixel, SharedPixelBuffer, SharedString, VecModel};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::{Arc, Mutex, mpsc};
 
 slint::include_modules!();
 
@@ -41,14 +43,51 @@ fn find_movie(ui: &AppWindow, id: &str) -> Option<Movie> {
     ui.get_movies().iter().find(|m| m.id == id)
 }
 
-fn update_movie(ui: &AppWindow, id: &str, f: impl FnOnce(&mut Movie)) {
-    let model = ui.get_movies();
-    for i in 0..model.row_count() {
-        if let Some(mut m) = model.row_data(i).filter(|m| m.id == id) {
-            f(&mut m);
-            model.set_row_data(i, m);
-            return;
+/// Mette la locandina nelle card di quel film, ovunque siano mostrate (le righe della home usano `movies`).
+fn apply_poster(ui: &AppWindow, id: &str, poster: &slint::Image) {
+    for model in [ui.get_movies(), ui.get_similar(), ui.get_profile_movies()] {
+        for i in 0..model.row_count() {
+            if let Some(mut m) = model.row_data(i).filter(|m| m.id == id) {
+                m.poster = poster.clone();
+                model.set_row_data(i, m);
+            }
         }
+    }
+}
+
+/// Scarica le locandine man mano che le card compaiono vicino allo schermo (`Posters.want`).
+fn start_posters(ui: &AppWindow) {
+    let (tx, rx) = mpsc::channel::<(String, String)>();
+    ui.global::<Posters>().on_want(move |id| {
+        // Togliere il tag dalla mappa evita di chiedere due volte lo stesso film.
+        if let Some(tag) = POSTER_TAGS.with_borrow_mut(|t| t.remove(id.as_str())) {
+            let _ = tx.send((id.into(), tag));
+        }
+    });
+    let rx = Arc::new(Mutex::new(rx));
+    for _ in 0..4 {
+        let (rx, weak) = (rx.clone(), ui.as_weak());
+        std::thread::spawn(move || {
+            let dir = posters::dir();
+            loop {
+                let Ok((id, tag)) = rx.lock().unwrap().recv() else { return };
+                let download = || {
+                    let s = jellyfin::load_session()?;
+                    jellyfin::image(&s, &jellyfin::device_id(), &id, "Primary", posters::WIDTH).ok()
+                };
+                let buf = posters::load(&dir, &id, &tag, download, decode);
+                let sent = weak.upgrade_in_event_loop(move |ui| match buf {
+                    Some(buf) => apply_poster(&ui, &id, &slint::Image::from_rgb8(buf)),
+                    // Non arrivata: si riprova la prossima volta che la card compare.
+                    None => POSTER_TAGS.with_borrow_mut(|t| {
+                        t.insert(id, tag);
+                    }),
+                });
+                if sent.is_err() {
+                    return; // finestra chiusa
+                }
+            }
+        });
     }
 }
 
@@ -98,7 +137,7 @@ fn home_rows(rows: Vec<(String, Vec<usize>)>) -> Vec<Row> {
         .collect()
 }
 
-/// Scarica l'elenco dei film e poi, una alla volta, le locandine.
+/// Scarica l'elenco dei film e lo sfondo del banner; le locandine le chiedono le card (`start_posters`).
 fn load_movies(ui: &AppWindow) {
     let Some(s) = jellyfin::load_session() else { return };
     ui.set_status("Caricamento...".into());
@@ -106,11 +145,10 @@ fn load_movies(ui: &AppWindow) {
     std::thread::spawn(move || {
         let dev = jellyfin::device_id();
         let items = jellyfin::movies(&s, &dev);
-        let ids: Vec<String> = items.iter().flatten().map(|m| m.id.clone()).collect();
         let rows = items.as_deref().map(details::home_rows).unwrap_or_default();
         // Film in evidenza: il primo della prima riga (iniziato, altrimenti consigliato).
         let hero_i = rows.first().and_then(|(_, v)| v.first().copied());
-        let hero = hero_i.map(|i| ids[i].clone());
+        let hero = items.as_ref().ok().zip(hero_i).map(|(v, i)| v[i].id.clone());
         let _ = weak.upgrade_in_event_loop(move |ui| match items {
             Ok(items) => {
                 ui.set_status(format!("{} film", items.len()).into());
@@ -118,6 +156,15 @@ fn load_movies(ui: &AppWindow) {
                 // Le locandine già scaricate restano: dopo un film l'elenco si ricarica.
                 let poster = |id: &str| find_movie(&ui, id).map(|m| m.poster).unwrap_or_default();
                 let movies: Vec<Movie> = items.iter().map(|it| Movie { poster: poster(&it.id), ..to_movie(it) }).collect();
+                // Film senza locandina sul server: nessun tag, resta il riquadro con il titolo.
+                POSTER_TAGS.set(
+                    items
+                        .iter()
+                        .zip(&movies)
+                        .filter(|(_, m)| m.poster.size().width == 0)
+                        .filter_map(|(it, _)| Some((it.id.clone(), it.image_tags.get("Primary")?.clone())))
+                        .collect(),
+                );
                 let rows = home_rows(rows);
                 // Le righe possono cambiare (es. nasce "Continua a guardare"): il filtro scelto si ritrova per titolo.
                 let sel = ui.get_rows().row_data(ui.get_home_sel() as usize).map(|r| r.title);
@@ -146,16 +193,6 @@ fn load_movies(ui: &AppWindow) {
             && let Some(buf) = jellyfin::image(&s, &dev, &id, "Backdrop", 1280).ok().and_then(|b| decode(&b))
         {
             let _ = weak.upgrade_in_event_loop(move |ui| ui.set_hero_image(slint::Image::from_rgb8(buf)));
-        }
-        for id in ids {
-            // Film senza locandina: resta il riquadro con il titolo.
-            let Some(buf) = jellyfin::image(&s, &dev, &id, "Primary", 240).ok().and_then(|b| decode(&b)) else { continue };
-            let sent = weak.upgrade_in_event_loop(move |ui| {
-                update_movie(&ui, &id, |m| m.poster = slint::Image::from_rgb8(buf));
-            });
-            if sent.is_err() {
-                break; // finestra chiusa
-            }
         }
     });
 }
@@ -209,7 +246,7 @@ fn open_detail(ui: &AppWindow, id: &str) {
             if let Ok(it) = &item {
                 load_photos(&ui, &cast(it));
             }
-            // Le locandine dei simili si prendono dalla griglia, già scaricate.
+            // Le locandine già scaricate si prendono dalla griglia, le altre le chiedono le card.
             let similar: Vec<Movie> = similar
                 .iter()
                 .map(|it| Movie { poster: find_movie(&ui, &it.id).map(|m| m.poster).unwrap_or_default(), ..to_movie(it) })
@@ -229,6 +266,8 @@ struct Known {
 }
 
 thread_local! {
+    /// Locandine non ancora chieste: id del film -> tag dell'immagine.
+    static POSTER_TAGS: RefCell<HashMap<String, String>> = RefCell::default();
     /// Foto delle persone già scaricate (thread dell'interfaccia): la ricerca le richiede a ogni tasto.
     static PHOTOS: RefCell<HashMap<String, slint::Image>> = RefCell::default();
     /// Registi, sceneggiatori e attori dei film della libreria.
@@ -379,7 +418,7 @@ fn open_person(ui: &AppWindow, id: &str) {
                 p.photo = slint::Image::from_rgb8(buf);
             }
             ui.set_profile(p);
-            // Le locandine si prendono dalla griglia, già scaricate.
+            // Le locandine già scaricate si prendono dalla griglia, le altre le chiedono le card.
             let movies: Vec<Movie> = movies
                 .iter()
                 .map(|it| Movie { poster: find_movie(&ui, &it.id).map(|m| m.poster).unwrap_or_default(), ..to_movie(it) })
@@ -412,6 +451,7 @@ fn hwnd(ui: &AppWindow) -> Option<isize> {
 
 fn main() -> Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
+    start_posters(&ui);
 
     if let Some(s) = jellyfin::load_session() {
         ui.set_server_url(s.server_url.into());

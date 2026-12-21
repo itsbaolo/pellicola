@@ -76,6 +76,11 @@ global Theme {
     out property <color> danger: #ff7a7a;
 }
 
+// Le card chiedono la loro locandina quando nascono, cioè quando arrivano vicino allo schermo.
+export global Posters {
+    callback want(id: string);
+}
+
 component PillButton inherits Rectangle {
     in property <string> text;
     in property <bool> primary: false;
@@ -143,6 +148,8 @@ component SeenBadge inherits Rectangle {
 component MovieCard inherits Rectangle {
     in property <Movie> movie;
     callback clicked();
+
+    init => { Posters.want(root.movie.id); }
 
     width: 160px;
     height: 290px;
@@ -613,6 +620,7 @@ export struct Row {
 component PosterCard inherits Rectangle {
     in property <Movie> movie;
     callback clicked();
+    init => { Posters.want(root.movie.id); }
     width: 190px;
     height: 285px;
     border-radius: 10px;
@@ -680,7 +688,8 @@ component HomeRow inherits Rectangle {
                 x: root.off + n * root.pitch;
                 width: root.pitch;
                 animate x { duration: 220ms; easing: ease-out; }
-                PosterCard {
+                // solo le card in vista, più 4 per lato: le frecce scorrono di 3
+                if root.off + n * root.pitch > -5 * root.pitch && root.off + n * root.pitch < root.width + 4 * root.pitch: PosterCard {
                     x: 0;
                     movie: root.movies[i];
                     clicked => { root.clicked(root.movies[i].id); }
@@ -889,11 +898,16 @@ component Home inherits Rectangle {
             font-size: 20px;
             font-weight: 700;
         }
-        for i[n] in root.rows[root.sel].all: PosterCard {
+        for i[n] in root.rows[root.sel].all: cell := Rectangle {
             x: 32px + mod(n, root.cols) * (root.cw + root.gap);
             y: root.top + 44px + floor(n / root.cols) * (root.ch + root.gap);
-            movie: root.movies[i];
-            clicked => { root.open(root.movies[i].id); }
+            width: root.cw;
+            height: root.ch;
+            // come le righe: una schermata sopra, due sotto
+            if cell.y + cell.height > root.scroll-y - root.view-h && cell.y < root.scroll-y + 2 * root.view-h: PosterCard {
+                movie: root.movies[i];
+                clicked => { root.open(root.movies[i].id); }
+            }
         }
     }
 
@@ -1172,7 +1186,8 @@ export component AppWindow inherits Window {
                     }
                     if root.people.length > 0 && root.shown.length > 0: SectionTitle { text: "Film"; }
                     MovieGrid {
-                        movies: root.shown;
+                        // senza ricerca la griglia è nascosta: niente card, niente locandine da scaricare
+                        movies: root.search != "" ? root.shown : [];
                         clicked(id) => { root.open-detail(id); }
                     }
                 }
