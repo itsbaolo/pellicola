@@ -22,6 +22,7 @@ fn to_movie(it: &jellyfin::Item) -> Movie {
         poster: Default::default(),
         position: (position as f64 / TICKS_PER_SEC) as f32,
         duration: (it.run_time_ticks.unwrap_or(0) as f64 / TICKS_PER_SEC) as f32,
+        played: it.user_data.as_ref().is_some_and(|u| u.played),
         search: details::search_key(it).into(),
     }
 }

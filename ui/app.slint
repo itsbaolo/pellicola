@@ -8,6 +8,8 @@ export struct Movie {
     // in secondi
     position: float,
     duration: float,
+    // già visto fino in fondo
+    played: bool,
     // titolo, generi e regia, già in minuscolo e senza accenti
     search: string,
 }
@@ -123,6 +125,21 @@ component Chip inherits Rectangle {
     }
 }
 
+// Segno "visto" nell'angolo in alto a destra di una locandina.
+component SeenBadge inherits Rectangle {
+    accessible-role: text;
+    accessible-label: "Visto";
+    Rectangle {
+        x: root.width - self.width - 8px;
+        y: 8px;
+        width: 24px;
+        height: 24px;
+        border-radius: 12px;
+        background: Theme.accent;
+        Text { text: "✓"; color: Theme.on-accent; font-size: 14px; font-weight: 800; }
+    }
+}
+
 component MovieCard inherits Rectangle {
     in property <Movie> movie;
     callback clicked();
@@ -173,6 +190,7 @@ component MovieCard inherits Rectangle {
                 width: parent.width * min(1, root.movie.position / root.movie.duration);
                 background: Theme.accent;
             }
+            if root.movie.played: SeenBadge { }
             Rectangle {
                 border-radius: 8px;
                 border-width: 2px;
@@ -629,6 +647,7 @@ component PosterCard inherits Rectangle {
         width: parent.width * min(1, root.movie.position / root.movie.duration);
         background: Theme.accent;
     }
+    if root.movie.played: SeenBadge { }
     ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
