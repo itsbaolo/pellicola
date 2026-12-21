@@ -1,0 +1,309 @@
+// Schermata del player: solo i controlli, il video lo disegna mpv sotto la scena (src/video.rs).
+import { Theme } from "theme.slint";
+
+export global Playback {
+    // in secondi
+    in-out property <float> position;
+    in-out property <float> duration;
+    in-out property <bool> paused;
+    in-out property <bool> loading;
+    // 0-100
+    in-out property <float> volume: 100;
+    in-out property <bool> muted;
+    in property <string> title;
+    // "1999 · 2 h 19 min · VM14"
+    in property <string> meta;
+    in property <string> overview;
+
+    // comando di mpv con i suoi argomenti
+    callback command([string]);
+
+    // La barra cambia subito; mpv conferma con i suoi eventi.
+    public function toggle-pause() {
+        root.paused = !root.paused;
+        root.command(["set", "pause", root.paused ? "yes" : "no"]);
+    }
+    public function seek(to: float) {
+        root.position = clamp(to, 0, root.duration);
+        root.command(["seek", "" + root.position, "absolute"]);
+    }
+    // Relativo: premendo più volte di fila mpv somma i salti.
+    public function skip(seconds: float) {
+        root.position = clamp(root.position + seconds, 0, root.duration);
+        root.command(["seek", "" + seconds, "relative+exact"]);
+    }
+    public function set-volume(v: float) {
+        root.volume = clamp(round(v), 0, 100);
+        root.muted = false;
+        root.command(["set", "volume", "" + root.volume]);
+        root.command(["set", "mute", "no"]);
+    }
+    public function toggle-mute() {
+        root.muted = !root.muted;
+        root.command(["set", "mute", root.muted ? "yes" : "no"]);
+    }
+    public pure function clock(seconds: float) -> string {
+        let t = floor(max(0, seconds));
+        let h = floor(t / 3600);
+        let m = floor(mod(t, 3600) / 60);
+        let s = floor(mod(t, 60));
+        return (h > 0 ? h + ":" + (m < 10 ? "0" : "") : "") + m + ":" + (s < 10 ? "0" : "") + s;
+    }
+}
+
+// Pulsante tondo, scuro sopra il video.
+component RoundButton inherits Rectangle {
+    // carattere di Segoe Fluent Icons
+    in property <string> icon;
+    in property <length> icon-size: 18px;
+    in property <string> label;
+    in property <length> size: 44px;
+    in property <bool> flat: false;
+    callback clicked();
+
+    width: root.size;
+    height: root.size;
+    border-radius: root.size / 2;
+    background: ta.has-hover ? #ffffff40 : root.flat ? transparent : #1e2027b0;
+    animate background { duration: 120ms; }
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+
+    Text { text: root.icon; font-family: "Segoe Fluent Icons"; font-size: root.icon-size; color: Theme.text; }
+    @children
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// Salto di 10 secondi: freccia circolare con il numero dentro.
+component SkipButton inherits RoundButton {
+    in property <bool> forward;
+    size: 68px;
+    label: root.forward ? "Avanti di 10 secondi" : "Indietro di 10 secondi";
+    clicked => { Playback.skip(root.forward ? 10 : -10); }
+
+    Text {
+        y: 0;
+        height: parent.height * 0.92;
+        text: root.forward ? "↻" : "↺";
+        font-family: "Segoe UI Symbol";
+        font-size: root.size * 0.72;
+        color: Theme.text;
+        vertical-alignment: center;
+    }
+    Text { text: "10"; font-size: root.size * 0.2; font-weight: 800; color: Theme.text; }
+}
+
+component VolumeBar inherits Rectangle {
+    width: 168px;
+    height: 44px;
+    border-radius: 22px;
+    background: #1e2027b0;
+
+    RoundButton {
+        x: 2px;
+        flat: true;
+        label: Playback.muted ? "Attiva audio" : "Disattiva audio";
+        icon: Playback.muted || Playback.volume == 0 ? "\u{e74f}" : "\u{e767}";
+        clicked => { Playback.toggle-mute(); }
+    }
+    Rectangle {
+        x: 50px;
+        width: 98px;
+        height: parent.height;
+        accessible-role: slider;
+        accessible-label: "Volume";
+        accessible-value: Playback.muted ? 0 : Playback.volume;
+        accessible-value-minimum: 0;
+        accessible-value-maximum: 100;
+        accessible-value-step: 5;
+        accessible-action-increment => { Playback.set-volume(Playback.volume + 5); }
+        accessible-action-decrement => { Playback.set-volume(Playback.volume - 5); }
+        accessible-action-set-value(v) => { Playback.set-volume(v.to-float()); }
+
+        Rectangle {
+            height: 4px;
+            border-radius: 2px;
+            background: #ffffff3d;
+            Rectangle {
+                x: 0;
+                width: parent.width * (Playback.muted ? 0 : Playback.volume / 100);
+                border-radius: 2px;
+                background: Theme.text;
+            }
+        }
+        TouchArea {
+            mouse-cursor: pointer;
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down { Playback.set-volume(self.mouse-x / self.width * 100); }
+            }
+            moved => { Playback.set-volume(self.mouse-x / self.width * 100); }
+        }
+    }
+}
+
+component Timeline inherits Rectangle {
+    height: 28px;
+    // punto sotto il cursore, da 0 a 1
+    property <float> pointed: clamp(ta.mouse-x / max(1px, root.width), 0, 1);
+    property <float> shown: ta.pressed ? root.pointed : Playback.duration > 0 ? Playback.position / Playback.duration : 0;
+    property <bool> active: ta.has-hover || ta.pressed;
+    property <length> thickness: root.active ? 10px : 7px;
+    animate thickness { duration: 120ms; }
+
+    accessible-role: slider;
+    accessible-label: "Avanzamento, " + Playback.clock(Playback.position) + " di " + Playback.clock(Playback.duration);
+    accessible-value: Playback.position;
+    accessible-value-minimum: 0;
+    accessible-value-maximum: Playback.duration;
+    accessible-value-step: 10;
+    accessible-action-increment => { Playback.skip(10); }
+    accessible-action-decrement => { Playback.skip(-10); }
+    accessible-action-set-value(v) => { Playback.seek(v.to-float()); }
+
+    Rectangle {
+        height: root.thickness;
+        border-radius: self.height / 2;
+        background: #ffffff3d;
+        clip: true;
+        Rectangle { x: 0; width: parent.width * root.shown; background: white; }
+    }
+    if root.active: Rectangle {
+        x: clamp(ta.mouse-x - self.width / 2, 0px, root.width - self.width);
+        y: -34px;
+        width: tip.preferred-width + 24px;
+        height: 30px;
+        border-radius: 8px;
+        background: #14161be8;
+        tip := Text { text: Playback.clock(root.pointed * Playback.duration); color: Theme.text; font-size: 13px; }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { Playback.seek(root.pointed * Playback.duration); }
+    }
+}
+
+component PlayerBar inherits Rectangle {
+    callback close();
+    callback toggle-fullscreen();
+
+    Rectangle { background: Playback.paused ? #00000066 : #00000026; animate background { duration: 250ms; } }
+    Rectangle { y: parent.height - 260px; height: 260px; background: @linear-gradient(0deg, #000000d8, transparent); }
+
+    RoundButton { x: 32px; y: 28px; icon-size: 16px; icon: "\u{e711}"; label: "Chiudi il film"; clicked => { root.close(); } }
+    VolumeBar { x: root.width - self.width - 32px; y: 28px; }
+
+    HorizontalLayout {
+        width: self.preferred-width;
+        height: 96px;
+        spacing: 48px;
+        VerticalLayout { alignment: center; SkipButton { } }
+        RoundButton {
+            size: 96px;
+            icon-size: 42px;
+            icon: Playback.paused ? "\u{e768}" : "\u{e769}";
+            label: Playback.paused ? "Riproduci" : "Pausa";
+            clicked => { Playback.toggle-pause(); }
+        }
+        VerticalLayout { alignment: center; SkipButton { forward: true; } }
+    }
+
+    VerticalLayout {
+        x: 48px;
+        y: root.height - 104px - self.preferred-height;
+        width: root.width * 0.55;
+        height: self.preferred-height;
+        spacing: 4px;
+        Text { text: Playback.meta; color: #a9b0bd; font-size: 14px; font-weight: 600; }
+        Text { text: Playback.title; color: white; font-size: 34px; font-weight: 800; overflow: elide; }
+        if Playback.paused && Playback.overview != "": Text {
+            text: Playback.overview;
+            color: Theme.text;
+            font-size: 15px;
+            wrap: word-wrap;
+            height: min(64px, self.preferred-height);
+            overflow: elide;
+        }
+    }
+    RoundButton {
+        x: root.width - self.width - 48px;
+        y: root.height - 152px;
+        icon: "\u{e740}";
+        label: "Schermo intero";
+        clicked => { root.toggle-fullscreen(); }
+    }
+    Timeline { x: 48px; y: root.height - 86px; width: root.width - 96px; }
+    Text { x: 48px; y: root.height - 54px; text: Playback.clock(Playback.position); color: #a9b0bd; font-size: 13px; font-weight: 600; }
+    Text {
+        x: root.width - 48px - self.width;
+        y: root.height - 54px;
+        text: "−" + Playback.clock(Playback.duration - Playback.position);
+        color: #a9b0bd;
+        font-size: 13px;
+        font-weight: 600;
+    }
+}
+
+export component PlayerPage inherits Rectangle {
+    // Esc
+    callback stop();
+    callback close();
+    callback toggle-fullscreen();
+
+    property <bool> awake: true;
+    property <bool> controls: root.awake || Playback.paused;
+    // I sottotitoli salgono sopra la barra finché si vede.
+    changed controls => { Playback.command(["set", "sub-pos", root.controls ? "80" : "100"]); }
+    function wake() {
+        root.awake = true;
+        sleep.running = true;
+        sleep.restart();
+    }
+    sleep := Timer {
+        interval: 3s;
+        running: true;
+        triggered => {
+            root.awake = false;
+            self.stop();
+        }
+    }
+
+    FocusScope {
+        init => { self.focus(); }
+        key-pressed(e) => {
+            if e.text == Key.Escape { root.stop(); return accept; }
+            root.wake();
+            if e.text == " " { Playback.toggle-pause(); return accept; }
+            if e.text == Key.LeftArrow { Playback.skip(-10); return accept; }
+            if e.text == Key.RightArrow { Playback.skip(10); return accept; }
+            if e.text == Key.UpArrow { Playback.set-volume(Playback.volume + 5); return accept; }
+            if e.text == Key.DownArrow { Playback.set-volume(Playback.volume - 5); return accept; }
+            if e.text == "m" || e.text == "M" { Playback.toggle-mute(); return accept; }
+            if e.text == "f" || e.text == "F" { root.toggle-fullscreen(); return accept; }
+            reject
+        }
+
+        // I controlli stanno dentro: così anche muoversi sopra i pulsanti tiene accesa la barra.
+        TouchArea {
+            mouse-cursor: root.controls ? default : none;
+            changed mouse-x => { root.wake(); }
+            changed mouse-y => { root.wake(); }
+            clicked => { Playback.toggle-pause(); }
+            double-clicked => { root.toggle-fullscreen(); }
+            scroll-event(e) => {
+                Playback.set-volume(Playback.volume + (e.delta-y > 0 ? 5 : -5));
+                root.wake();
+                accept
+            }
+
+            if Playback.loading: Text { y: parent.height / 2 + 72px; text: "Caricamento..."; color: Theme.text; font-size: 18px; }
+            PlayerBar {
+                opacity: root.controls ? 1 : 0;
+                visible: self.opacity > 0;
+                animate opacity { duration: 200ms; }
+                close => { root.close(); }
+                toggle-fullscreen => { root.toggle-fullscreen(); }
+            }
+        }
+    }
+}

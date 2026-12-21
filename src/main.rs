@@ -5,6 +5,7 @@ mod details;
 mod jellyfin;
 mod player;
 mod posters;
+mod video;
 
 use jellyfin::TICKS_PER_SEC;
 use slint::{Model, ModelRc, Rgb8Pixel, SharedPixelBuffer, SharedString, VecModel};
@@ -105,13 +106,19 @@ fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
     ModelRc::new(VecModel::from(items))
 }
 
+/// "1999  ·  2 h 19 min  ·  VM14"
+fn meta(it: &jellyfin::Item) -> String {
+    let year = it.production_year.map(|y| y.to_string()).unwrap_or_default();
+    let parts = [year, details::duration(it.run_time_ticks), details::certification(it.official_rating.as_deref())];
+    parts.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("  ·  ")
+}
+
 /// Completa la scheda con i dati del singolo film.
 fn fill_detail(d: &mut Detail, it: &jellyfin::Item) {
     let m = to_movie(it);
-    let meta = [m.year.to_string(), details::duration(it.run_time_ticks), details::certification(it.official_rating.as_deref())];
     let (trailer_url, trailer_search) = details::trailer(it);
     d.title = m.title;
-    d.meta = meta.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("  ·  ").into();
+    d.meta = meta(it).into();
     d.rating = it.community_rating.map(|r| format!("{r:.1}").replace('.', ",")).unwrap_or_default().into();
     d.critic = it.critic_rating.map(|c| format!("{c:.0}%")).unwrap_or_default().into();
     d.genres = model(it.genres.iter().map(SharedString::from).collect());
@@ -441,15 +448,23 @@ fn open_url(url: &str) -> Result<(), String> {
         .map_err(|e| format!("Impossibile aprire il browser: {e}"))
 }
 
-fn hwnd(ui: &AppWindow) -> Option<isize> {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    match ui.window().window_handle().window_handle().ok()?.as_raw() {
-        RawWindowHandle::Win32(h) => Some(h.hwnd.get()),
-        _ => None,
+/// Porta nella barra del player un cambiamento arrivato da mpv.
+fn show_change(ui: &AppWindow, change: player::Change) {
+    use player::Change;
+    let bar = ui.global::<Playback>();
+    match change {
+        Change::Position(t) => bar.set_position(t as f32),
+        Change::Duration(t) => bar.set_duration(t as f32),
+        Change::Paused(on) => bar.set_paused(on),
+        Change::Volume(v) => bar.set_volume(v as f32),
+        Change::Muted(on) => bar.set_muted(on),
+        Change::Loading(on) => bar.set_loading(on),
     }
 }
 
 fn main() -> Result<(), slint::PlatformError> {
+    // OpenGL normale, non ES: nello stesso contesto disegna anche mpv (`video.rs`).
+    slint::BackendSelector::new().require_opengl_with_version(3, 3).select()?;
     let ui = AppWindow::new()?;
     start_posters(&ui);
 
@@ -520,7 +535,9 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
-    // Riproduzione in corso: serve per inoltrare l'input a mpv e fermarlo (Esc o chiusura finestra).
+    let video = video::install(&ui);
+
+    // Riproduzione in corso: serve per comandare mpv dalla barra e fermarlo (Esc o chiusura finestra).
     type Current = Rc<RefCell<Option<(player::Control, std::thread::JoinHandle<()>)>>>;
     let current: Current = Default::default();
     let control = {
@@ -536,16 +553,25 @@ fn main() -> Result<(), slint::PlatformError> {
             return;
         }
         let Some(s) = jellyfin::load_session() else { return };
-        let Some(wid) = hwnd(&ui) else {
-            ui.set_notice("Finestra non pronta per il video".into());
-            return;
-        };
+        if let Err(e) = &video {
+            return ui.set_notice(format!("La scheda video non riesce a mostrare il film: {e}").into());
+        }
         let start = start as f64;
         let header = format!(r#"Authorization: MediaBrowser Token="{}""#, s.token);
-        let player = match player::start(&jellyfin::stream_url(&s, &id), &header, start, wid) {
+        let player = match player::start(&jellyfin::stream_url(&s, &id), &header, start) {
             Ok(p) => p,
             Err(e) => return ui.set_notice(e.into()),
         };
+        // La barra parte con quello che si sa già del film; il resto arriva dal server e da mpv.
+        let known = find_movie(&ui, &id).unwrap_or_default();
+        let bar = ui.global::<Playback>();
+        bar.set_title(known.title);
+        bar.set_meta(known.year);
+        bar.set_overview("".into());
+        bar.set_position(start as f32);
+        bar.set_duration(known.duration);
+        bar.set_paused(false);
+        bar.set_loading(true);
         ui.set_notice("".into());
         ui.set_playing(true);
         let control = player.control();
@@ -555,14 +581,25 @@ fn main() -> Result<(), slint::PlatformError> {
             let dev = jellyfin::device_id();
             let ticks = |secs: f64| (secs * TICKS_PER_SEC) as i64;
             let _ = jellyfin::report_playback(&s, &dev, &id, ticks(start), "");
-            // Senza risposta si guarda il film senza sottotitoli esterni.
+            // Senza risposta si guarda il film senza trama e sottotitoli esterni.
             let subtitles = jellyfin::item(&s, &dev, &id)
-                .map(|it| jellyfin::external_subtitles(&s, &it))
+                .map(|it| {
+                    let (meta, overview) = (meta(&it), it.overview.clone().unwrap_or_default());
+                    let _ = weak.upgrade_in_event_loop(move |ui| {
+                        ui.global::<Playback>().set_meta(meta.into());
+                        ui.global::<Playback>().set_overview(overview.into());
+                    });
+                    jellyfin::external_subtitles(&s, &it)
+                })
                 .unwrap_or_default();
             // Avanzamento periodico: se il programma si chiude male la posizione non va persa.
-            let result = player.wait(&subtitles, |pos| {
+            let progress = |pos| {
                 let _ = jellyfin::report_playback(&s, &dev, &id, ticks(pos), "/Progress");
-            });
+            };
+            let show = |change| {
+                let _ = weak.upgrade_in_event_loop(move |ui| show_change(&ui, change));
+            };
+            let result = player.wait(&subtitles, progress, show);
             // Se il film non parte non si tocca il punto di ripresa salvato.
             let pos = *result.as_ref().unwrap_or(&start);
             let saved = jellyfin::report_playback(&s, &dev, &id, ticks(pos), "/Stopped")
@@ -623,21 +660,6 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
-    // Il pulsante lo disegna mpv sopra il video, in pixel fisici della finestra.
-    let weak = ui.as_weak();
-    let ctl = control.clone();
-    ui.on_back_overlay(move |show, x, y, w, h| {
-        let Some(c) = ctl() else { return };
-        if !show {
-            c.command(&["osd-overlay", "1", "none", ""]);
-            return;
-        }
-        let ui = weak.unwrap();
-        let (s, size) = (ui.window().scale_factor(), ui.window().size());
-        let ass = player::back_button_ass(x * s, y * s, w * s, h * s);
-        c.command(&["osd-overlay", "1", "ass-events", &ass, &size.width.to_string(), &size.height.to_string()]);
-    });
-
     let weak = ui.as_weak();
     ui.on_toggle_fullscreen(move || {
         let w = weak.unwrap();
@@ -645,30 +667,10 @@ fn main() -> Result<(), slint::PlatformError> {
     });
 
     let ctl = control.clone();
-    ui.on_mpv_key(move |text, ctrl, alt, shift| {
-        match (ctl(), player::key_name(&text, ctrl, alt, shift)) {
-            (Some(c), Some(key)) => {
-                c.command(&["keypress", &key]);
-                true
-            }
-            _ => false,
-        }
-    });
-
-    // mpv vuole pixel fisici, Slint dà pixel logici.
-    let weak = ui.as_weak();
-    let ctl = control.clone();
-    ui.on_mpv_mouse(move |x, y| {
+    ui.global::<Playback>().on_command(move |args| {
         if let Some(c) = ctl() {
-            let scale = weak.unwrap().window().scale_factor();
-            c.command(&["mouse", &((x * scale) as i32).to_string(), &((y * scale) as i32).to_string()]);
-        }
-    });
-
-    let ctl = control.clone();
-    ui.on_mpv_input(move |cmd, key| {
-        if let Some(c) = ctl() {
-            c.command(&[&cmd, &key]);
+            let args: Vec<SharedString> = args.iter().collect();
+            c.command(&args.iter().map(SharedString::as_str).collect::<Vec<_>>());
         }
     });
 
