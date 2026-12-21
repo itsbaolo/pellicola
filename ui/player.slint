@@ -27,6 +27,10 @@ export global Playback {
     // "1999 · 2 h 19 min · VM14"
     in property <string> meta;
     in property <string> overview;
+    // Per il pannello delle informazioni tecniche, vuoti se non si sanno ancora.
+    in property <string> picture;
+    in property <string> decoder;
+    in property <int> dropped;
     // perché il film si è fermato, vuoto se va tutto bene
     in-out property <string> error;
     in property <[Chapter]> chapters;
@@ -355,15 +359,17 @@ component Menu inherits Rectangle {
     in property <string> kind;
     in property <length> widest;
     in property <length> tallest;
+    // pannello delle informazioni tecniche aperto
+    in-out property <bool> info;
     callback close();
 
     property <int> count: root.kind == "chapters" ? Playback.chapters.length : root.kind == "subtitles" ? Playback.subtitles.length : root.kind == "audio" ? Playback.audio.length : root.kind == "view" ? Playback.views.length : Playback.speeds.length;
     property <int> current: root.kind == "chapters" ? Playback.chapter-at(Playback.position) : root.kind == "subtitles" ? Playback.subtitles-current : root.kind == "audio" ? Playback.audio-current : 0;
 
     // parte fissa sotto l'elenco
-    property <length> footer: root.kind == "subtitles" ? 3 * 40px + 9px : 0px;
+    property <length> footer: root.kind == "subtitles" ? 3 * 40px + 9px : root.kind == "view" ? 40px + 9px : 0px;
 
-    width: clamp(rows.preferred-width + 20px, root.kind == "subtitles" ? 380px : 200px, root.widest);
+    width: clamp(rows.preferred-width + 20px, root.kind == "subtitles" ? 380px : root.kind == "view" ? 250px : 200px, root.widest);
     height: min(root.count * 40px + 20px + root.footer, root.tallest);
     border-radius: 20px;
     border-width: 1px;
@@ -417,12 +423,26 @@ component Menu inherits Rectangle {
             }
         }
     }
+    if root.footer > 0px: Rectangle {
+        x: 10px;
+        y: parent.height - 6px - root.footer;
+        width: parent.width - 20px;
+        height: 1px;
+        background: #ffffff1a;
+    }
+    if root.kind == "view": MenuRow {
+        x: 10px;
+        y: parent.height - 50px;
+        width: parent.width - 20px;
+        text: "Informazioni tecniche";
+        selected: root.info;
+        clicked => { root.info = !root.info; }
+    }
     if root.kind == "subtitles": VerticalLayout {
         x: 10px;
-        y: parent.height - 10px - root.footer;
+        y: parent.height - 130px;
         width: parent.width - 20px;
-        height: root.footer;
-        Rectangle { height: 9px; Rectangle { height: 1px; background: #ffffff1a; } }
+        height: 120px;
         ChoiceRow {
             label: "Dimensione";
             options: ["Piccoli", "Normali", "Grandi"];
@@ -453,9 +473,35 @@ component MenuButton inherits RoundButton {
     clicked => { root.menu = root.menu == root.kind ? "" : root.kind; }
 }
 
+component InfoRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+    accessible-role: text;
+    accessible-label: root.label + ": " + root.value;
+    Text { width: 130px; text: root.label; font-size: 13px; color: Theme.muted; }
+    Text { text: root.value != "" ? root.value : "—"; font-size: 13px; color: Theme.text; }
+}
+
+// Informazioni tecniche sul film in corso: resta visibile anche quando la barra sparisce.
+component InfoPanel inherits Rectangle {
+    width: rows.preferred-width;
+    height: rows.preferred-height;
+    border-radius: 16px;
+    background: #14161be8;
+    rows := VerticalLayout {
+        padding: 18px;
+        spacing: 8px;
+        InfoRow { label: "Video"; value: Playback.picture; }
+        InfoRow { label: "Audio"; value: Playback.audio[Playback.audio-current].label; }
+        InfoRow { label: "Decodifica"; value: Playback.decoder; }
+        InfoRow { label: "Fotogrammi persi"; value: Playback.dropped; }
+    }
+}
+
 component PlayerBar inherits Rectangle {
     // menu aperto, vuoto se nessuno
     in-out property <string> menu;
+    in-out property <bool> info;
     callback close();
     callback toggle-fullscreen();
 
@@ -525,6 +571,7 @@ component PlayerBar inherits Rectangle {
         x: root.width - self.width - 48px;
         y: root.height - 166px - self.height;
         kind: root.menu;
+        info <=> root.info;
         widest: min(560px, root.width - 96px);
         tallest: min(420px, root.height - 260px);
         close => { root.menu = ""; }
@@ -539,6 +586,7 @@ export component PlayerPage inherits Rectangle {
 
     property <bool> awake: true;
     property <string> menu;
+    property <bool> info;
     property <bool> failed: Playback.error != "";
     property <bool> controls: !root.failed && (root.awake || Playback.loading || Playback.paused || root.menu != "");
     changed failed => {
@@ -578,6 +626,7 @@ export component PlayerPage inherits Rectangle {
             if e.text == Key.DownArrow { Playback.set-volume(Playback.volume - 5); return accept; }
             if e.text == "m" || e.text == "M" { Playback.toggle-mute(); return accept; }
             if e.text == "f" || e.text == "F" { root.toggle-fullscreen(); return accept; }
+            if e.text == "i" || e.text == "I" { root.info = !root.info; return accept; }
             reject
         }
 
@@ -596,8 +645,10 @@ export component PlayerPage inherits Rectangle {
             }
 
             if Playback.loading: Text { y: parent.height / 2 + 72px; text: "Caricamento..."; color: Theme.text; font-size: 18px; }
+            if root.info: InfoPanel { x: 32px; y: 88px; }
             PlayerBar {
                 menu <=> root.menu;
+                info <=> root.info;
                 opacity: root.controls ? 1 : 0;
                 visible: self.opacity > 0;
                 animate opacity { duration: 200ms; }

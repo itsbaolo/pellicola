@@ -205,6 +205,10 @@ pub enum Change {
     Muted(bool),
     Loading(bool),
     Speed(f64),
+    /// A decodificare è la scheda video (altrimenti il processore).
+    Hardware(bool),
+    /// Fotogrammi persi da quando il film è aperto.
+    Dropped(i32),
     Chapters(Vec<Chapter>),
     Tracks { audio: Tracks, subtitles: Tracks },
     /// Il film si è fermato: mpv resta acceso e aspetta che la barra lo riapra (`Playback.retry`) o lo chiuda.
@@ -376,7 +380,7 @@ fn chapters(json: &str) -> Vec<Chapter> {
 }
 
 /// Proprietà seguite: la posizione nell'elenco (+1) è il numero con cui mpv le rimanda.
-const OBSERVED: [(&CStr, c_int); 10] = [
+const OBSERVED: [(&CStr, c_int); 12] = [
     (c"time-pos", FORMAT_DOUBLE),
     (c"duration", FORMAT_DOUBLE),
     (c"pause", FORMAT_FLAG),
@@ -387,6 +391,8 @@ const OBSERVED: [(&CStr, c_int); 10] = [
     // elenchi in JSON
     (c"chapter-list", FORMAT_STRING),
     (c"track-list", FORMAT_STRING),
+    (c"hwdec-current", FORMAT_STRING),
+    (c"frame-drop-count", FORMAT_STRING),
     // fin dove è scaricato il film: cambia solo se arrivano dati
     (c"demuxer-cache-time", FORMAT_DOUBLE),
 ];
@@ -413,6 +419,8 @@ fn change(ev: &Event) -> Option<Change> {
             let all: Vec<Track> = serde_json::from_str(&text()).unwrap_or_default();
             Some(Change::Tracks { audio: tracks(&all, "audio"), subtitles: tracks(&all, "sub") })
         }
+        10 => Some(Change::Hardware(text() != "no")),
+        11 => Some(Change::Dropped(text().parse().unwrap_or(0))),
         _ => None,
     }
 }
@@ -697,6 +705,13 @@ mod tests {
         assert_eq!(event(2, FORMAT_DOUBLE, secs), Some(Change::Duration(61.5)));
         assert_eq!(event(3, FORMAT_FLAG, yes), Some(Change::Paused(true)));
         assert_eq!(event(6, FORMAT_FLAG, yes), Some(Change::Loading(true)));
+        let string = |id, s: &CStr| {
+            let s = s.as_ptr();
+            event(id, FORMAT_STRING, &raw const s as *const c_void)
+        };
+        assert_eq!(string(10, c"no"), Some(Change::Hardware(false)));
+        assert_eq!(string(10, c"d3d11va-copy"), Some(Change::Hardware(true)));
+        assert_eq!(string(11, c"3"), Some(Change::Dropped(3)));
         // prima che il file si apra i valori non ci sono
         assert_eq!(event(1, FORMAT_NONE, std::ptr::null()), None);
         // ogni proprietà seguita ha il suo caso, con il formato giusto

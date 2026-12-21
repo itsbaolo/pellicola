@@ -467,6 +467,8 @@ fn show_change(ui: &AppWindow, change: player::Change) {
         Change::Loading(on) => bar.set_loading(on),
         Change::Failed(why) => bar.set_error(why.into()),
         Change::Speed(v) => bar.set_speed(v as f32),
+        Change::Hardware(on) => bar.set_decoder(if on { "Scheda video" } else { "Processore" }.into()),
+        Change::Dropped(n) => bar.set_dropped(n),
         Change::Tracks { audio, subtitles } => {
             let options = |t: player::Tracks| {
                 model(t.list.into_iter().map(|(value, label)| MenuOption { value: value.into(), label: label.into() }).collect())
@@ -611,6 +613,9 @@ fn main() -> Result<(), slint::PlatformError> {
         bar.set_loading(true);
         bar.set_error("".into());
         bar.set_view("no".into());
+        bar.set_picture("".into());
+        bar.set_decoder("".into());
+        bar.set_dropped(0);
         // capitoli e tracce del film di prima
         show_change(&ui, player::Change::Chapters(Vec::new()));
         show_change(&ui, player::Change::Tracks { audio: Default::default(), subtitles: Default::default() });
@@ -637,9 +642,11 @@ fn main() -> Result<(), slint::PlatformError> {
                     // Senza risposta si guarda il film senza trama e sottotitoli esterni.
                     if let Ok(it) = jellyfin::item(s, dev, id) {
                         let (meta, overview) = (meta(&it), it.overview.clone().unwrap_or_default());
+                        let picture = details::picture(&it);
                         let _ = weak.upgrade_in_event_loop(move |ui| {
                             ui.global::<Playback>().set_meta(meta.into());
                             ui.global::<Playback>().set_overview(overview.into());
+                            ui.global::<Playback>().set_picture(picture.into());
                         });
                         for subtitle in jellyfin::external_subtitles(s, &it) {
                             let _ = add_subtitle.send(subtitle);

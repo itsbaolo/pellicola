@@ -89,6 +89,16 @@ fn video(m: &MediaStream) -> String {
     [resolution.as_str(), codec.as_str(), range].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" · ")
 }
 
+/// "4K · HEVC · Dolby Vision · 3840 × 1608"
+pub fn picture(item: &Item) -> String {
+    let streams = item.media_sources.first().map(|s| s.media_streams.as_slice()).unwrap_or_default();
+    let Some(m) = streams.iter().find(|m| m.kind == "Video") else { return String::new() };
+    match (m.width, m.height) {
+        (Some(w), Some(h)) => format!("{} · {w} × {h}", video(m)),
+        _ => video(m),
+    }
+}
+
 /// "Italiano · Dolby Digital 5.1"
 pub fn audio(lang: Option<&str>, codec: &str, layout: &str) -> String {
     let codec = match codec.to_lowercase().as_str() {
@@ -536,6 +546,7 @@ mod tests {
         assert_eq!(get("Cast"), Some("Uma Thurman"));
         assert_eq!(get("Sceneggiatura"), None);
         assert_eq!(get("Video"), Some("4K · HEVC · Dolby Vision"));
+        assert_eq!(picture(&item), "4K · HEVC · Dolby Vision · 3840 × 1600");
         assert_eq!(get("Audio"), Some("Italiano · Dolby Digital 5.1\nInglese · DTS 5.1"));
         assert_eq!(get("Sottotitoli"), Some("Italiano, Inglese"));
         assert_eq!(get("File"), Some("MKV · 4,8 GB"));
