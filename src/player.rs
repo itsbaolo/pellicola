@@ -4,6 +4,7 @@
 use crate::{details, video};
 use libloading::Library;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -120,11 +121,18 @@ impl Handle {
 
 /// Comandi al player da altri thread (barra, chiusura). Dopo la fine non fa nulla.
 #[derive(Clone)]
-pub struct Control(Arc<Mutex<Option<Handle>>>);
+pub struct Control {
+    handle: Arc<Mutex<Option<Handle>>>,
+    /// Sottotitoli scelti dal menu: da lì in poi non seguono più l'audio.
+    subtitles_chosen: Arc<AtomicBool>,
+}
 
 impl Control {
     pub fn command(&self, args: &[&str]) {
-        if let Some(h) = *self.0.lock().unwrap() {
+        if let ["set", "sid", _] = args {
+            self.subtitles_chosen.store(true, Ordering::Relaxed);
+        }
+        if let Some(h) = *self.handle.lock().unwrap() {
             h.command(args);
         }
     }
@@ -170,6 +178,8 @@ pub struct Tracks {
     pub list: Vec<(String, String)>,
     /// Posizione nell'elenco di quella in uso, -1 se nessuna.
     pub current: i32,
+    /// Sottotitoli adatti all'audio in uso (valore per `sid`), `None` se non c'è ancora un audio.
+    automatic: Option<String>,
 }
 
 /// Una voce di `track-list`.
@@ -194,11 +204,40 @@ struct Track {
     selected: bool,
 }
 
-/// Nome dai dati della traccia. Il titolo scritto nel file ripete lingua e formato e porta sigle
-/// di chi lo ha fatto: serve solo a riconoscere forzati, non udenti e commento, spesso non segnalati.
+/// Il titolo scritto nel file ripete lingua e formato e porta sigle di chi lo ha fatto:
+/// serve solo a riconoscere forzati, non udenti e commento, spesso non segnalati.
+impl Track {
+    fn titled(&self, words: &[&str]) -> bool {
+        let title = self.title.to_lowercase();
+        words.iter().any(|w| title.contains(w))
+    }
+    /// Solo cartelli e battute in lingua straniera.
+    fn is_forced(&self) -> bool {
+        self.forced || self.titled(&["forced", "forzat", "cartelli", "signs"])
+    }
+    fn is_hearing_impaired(&self) -> bool {
+        self.hearing_impaired || self.titled(&["sdh", "[cc]", "non udenti"])
+    }
+    fn is_commentary(&self) -> bool {
+        self.titled(&["comment"])
+    }
+    fn is_italian(&self) -> bool {
+        details::language(self.lang.as_deref()) == "Italiano"
+    }
+}
+
+/// Sottotitoli da accendere da soli: con l'audio italiano i forzati italiani, altrimenti quelli italiani completi.
+fn automatic_subtitles(all: &[Track]) -> Option<String> {
+    let audio = all.iter().find(|t| t.kind == "audio" && t.selected)?;
+    let fits = |t: &&Track| {
+        t.kind == "sub" && t.is_italian() && !t.is_commentary() && t.is_forced() == audio.is_italian()
+    };
+    let best = all.iter().filter(fits).min_by_key(|t| t.is_hearing_impaired());
+    Some(best.map_or("no".into(), |t| t.id.to_string()))
+}
+
+/// Nome dai dati della traccia.
 fn label(t: &Track) -> String {
-    let title = t.title.to_lowercase();
-    let has = |words: &[&str]| words.iter().any(|w| title.contains(w));
     let lang = t.lang.as_deref();
     let mut name = if t.kind == "audio" {
         let layout = match t.demux_channel_count {
@@ -214,13 +253,13 @@ fn label(t: &Track) -> String {
         details::language(lang)
     };
     if t.kind == "sub" {
-        if t.forced || has(&["forced", "forzat", "cartelli", "signs"]) {
+        if t.is_forced() {
             name += " · Forzati";
-        } else if t.hearing_impaired || has(&["sdh", "[cc]", "non udenti"]) {
+        } else if t.is_hearing_impaired() {
             name += " · Non udenti";
         }
     }
-    if has(&["comment"]) {
+    if t.is_commentary() {
         name += " · Commento";
     }
     name
@@ -259,7 +298,8 @@ fn tracks(all: &[Track], kind: &str) -> Tracks {
         list.insert(0, ("no".into(), "Nessuno".into()));
         current += 1;
     }
-    Tracks { list, current }
+    let automatic = if kind == "sub" { automatic_subtitles(all) } else { None };
+    Tracks { list, current, automatic }
 }
 
 #[derive(Debug, PartialEq, serde::Deserialize)]
@@ -355,6 +395,9 @@ pub fn start(url: &str, auth_header: &str, start: f64) -> Result<Player, String>
         // Controlli e messaggi sono di Slint.
         ("osc", "no"),
         ("osd-level", "0"),
+        // Ogni film parte in italiano, se c'è; i sottotitoli li accende `wait` in base all'audio.
+        ("alang", "ita,it"),
+        ("sid", "no"),
         // La barra è visibile in partenza: i sottotitoli le stanno sopra (poi ci pensa `PlayerPage`).
         ("sub-pos", "80"),
     ];
@@ -370,7 +413,8 @@ pub fn start(url: &str, auth_header: &str, start: f64) -> Result<Player, String>
         unsafe { (lib.observe_property)(h.0, i as u64 + 1, name.as_ptr(), *format) };
     }
     video::open(h, url);
-    Ok(Player { lib, h, start, control: Control(Arc::new(Mutex::new(Some(h)))) })
+    let control = Control { handle: Arc::new(Mutex::new(Some(h))), subtitles_chosen: Default::default() };
+    Ok(Player { lib, h, start, control })
 }
 
 impl Player {
@@ -393,6 +437,8 @@ impl Player {
         // sottotitoli già aggiunti al file aperto; `None` se non è ancora aperto
         let mut added = None;
         let mut external = Vec::new();
+        // ultimi sottotitoli accesi da soli
+        let mut automatic = None;
         let mut last_report = Instant::now();
         // da quando il film è fermo ad aspettare dati
         let mut waiting: Option<Instant> = None;
@@ -438,6 +484,16 @@ impl Player {
                             Change::Loading(on) => waiting = on.then(Instant::now),
                             Change::Position(p) => pos = p,
                             Change::Duration(d) => duration = d,
+                            Change::Tracks { ref subtitles, .. } => {
+                                let chosen = self.control.subtitles_chosen.load(Ordering::Relaxed);
+                                if let Some(id) = &subtitles.automatic
+                                    && !chosen
+                                    && automatic.as_ref() != Some(id)
+                                {
+                                    self.h.command(&["set", "sid", id]);
+                                    automatic = Some(id.clone());
+                                }
+                            }
                             _ => {}
                         }
                         show(c);
@@ -457,7 +513,7 @@ impl Player {
                 _ => {}
             }
         };
-        self.control.0.lock().unwrap().take();
+        self.control.handle.lock().unwrap().take();
         (pos, if video::close(self.h) { end } else { End::NoVideo })
     }
 }
@@ -519,6 +575,34 @@ mod tests {
         );
         assert_eq!(subtitles.current, 0); // nessuna accesa
         assert_eq!(tracks(&[], "sub").list, []); // niente "Nessuno" se non c'è scelta
+    }
+
+    #[test]
+    fn sottotitoli_secondo_l_audio() {
+        // (lingua, titolo) dei sottotitoli, numerati da 1; titoli presi da file veri
+        let pick = |audio: &str, subs: &[(&str, &str)]| {
+            let mut all = vec![serde_json::json!({"id": 1, "type": "audio", "lang": audio, "selected": true})];
+            for (i, (lang, title)) in subs.iter().enumerate() {
+                all.push(serde_json::json!({"id": i + 1, "type": "sub", "lang": lang, "title": title}));
+            }
+            let all: Vec<Track> = serde_json::from_value(all.into()).unwrap();
+            automatic_subtitles(&all).unwrap()
+        };
+        let film = [
+            ("eng", "English Forced"),
+            ("ita", "Dialoghi Non Udenti"),
+            ("ita", "Cartelli"),
+            ("ita", "italian commentary"),
+            ("ita", "Dialoghi"),
+            ("eng", "English"),
+        ];
+        assert_eq!(pick("ita", &film), "3");
+        assert_eq!(pick("jpn", &film), "5");
+        // mancano quelli adatti
+        assert_eq!(pick("ita", &[("ita", "ITA Completi"), ("eng", "Signs")]), "no");
+        assert_eq!(pick("eng", &[("eng", "English"), ("ita", "Forced ITA")]), "no");
+        assert_eq!(pick("eng", &[("ita", "Italiano [CC]")]), "1"); // meglio che niente
+        assert_eq!(automatic_subtitles(&[]), None);
     }
 
     #[test]
