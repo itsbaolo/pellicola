@@ -6,6 +6,7 @@ use libloading::Library;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 pub type RawHandle = *mut c_void;
 
@@ -31,8 +32,10 @@ struct EventProperty {
 }
 
 const EVENT_SHUTDOWN: c_int = 1;
+const EVENT_START_FILE: c_int = 6;
 const EVENT_END_FILE: c_int = 7;
 const EVENT_FILE_LOADED: c_int = 8;
+const EVENT_SEEK: c_int = 20;
 const EVENT_PLAYBACK_RESTART: c_int = 21;
 const EVENT_PROPERTY_CHANGE: c_int = 22;
 const END_FILE_REASON_EOF: c_int = 0;
@@ -42,6 +45,9 @@ const FORMAT_NONE: c_int = 0;
 const FORMAT_STRING: c_int = 1;
 const FORMAT_FLAG: c_int = 3;
 const FORMAT_DOUBLE: c_int = 5;
+/// Attesa senza ricevere dati oltre la quale il film è interrotto: mpv, scaricando con curl, aspetterebbe
+/// per sempre un server che non risponde (`network-timeout` non ha effetto).
+const STALL: Duration = Duration::from_secs(30);
 
 pub struct Lib {
     create: unsafe extern "C" fn() -> RawHandle,
@@ -274,7 +280,7 @@ fn chapters(json: &str) -> Vec<Chapter> {
 }
 
 /// Proprietà seguite: la posizione nell'elenco (+1) è il numero con cui mpv le rimanda.
-const OBSERVED: [(&CStr, c_int); 9] = [
+const OBSERVED: [(&CStr, c_int); 10] = [
     (c"time-pos", FORMAT_DOUBLE),
     (c"duration", FORMAT_DOUBLE),
     (c"pause", FORMAT_FLAG),
@@ -285,7 +291,10 @@ const OBSERVED: [(&CStr, c_int); 9] = [
     // elenchi in JSON
     (c"chapter-list", FORMAT_STRING),
     (c"track-list", FORMAT_STRING),
+    // fin dove è scaricato il film: cambia solo se arrivano dati
+    (c"demuxer-cache-time", FORMAT_DOUBLE),
 ];
+const DOWNLOADED: u64 = OBSERVED.len() as u64;
 
 fn change(ev: &Event) -> Option<Change> {
     let p = unsafe { &*(ev.data as *const EventProperty) };
@@ -384,7 +393,9 @@ impl Player {
         // sottotitoli già aggiunti al file aperto; `None` se non è ancora aperto
         let mut added = None;
         let mut external = Vec::new();
-        let mut last_report = std::time::Instant::now();
+        let mut last_report = Instant::now();
+        // da quando il film è fermo ad aspettare dati
+        let mut waiting: Option<Instant> = None;
         let end = loop {
             external.extend(subtitles.try_iter());
             if let Some(n) = &mut added {
@@ -395,21 +406,36 @@ impl Player {
             }
             if last_report.elapsed().as_secs() >= 10 {
                 let _ = progress.send(pos);
-                last_report = std::time::Instant::now();
+                last_report = Instant::now();
+            }
+            if waiting.is_some_and(|since| since.elapsed() >= STALL) {
+                self.h.command(&["stop", "keep-playlist"]);
+                let end = EndFile { reason: END_FILE_REASON_ERROR, error: ERROR_LOADING_FAILED };
+                let why = failure(&end, playing, pos, duration).unwrap_or_default();
+                (playing, added, waiting) = (false, None, None);
+                show(Change::Failed(why.into()));
+            } else if waiting.is_some_and(|since| since.elapsed() >= Duration::from_secs(1)) {
+                // mpv non segnala l'attesa dopo un salto
+                show(Change::Loading(true));
             }
             let ev = unsafe { &*(self.lib.wait_event)(self.h.0, 1.0) };
             match ev.id {
                 EVENT_SHUTDOWN => break End::Closed,
+                EVENT_START_FILE | EVENT_SEEK => waiting = Some(Instant::now()),
                 EVENT_FILE_LOADED => added = Some(0),
                 // primo fotogramma pronto (anche dopo un salto)
                 EVENT_PLAYBACK_RESTART => {
-                    playing = true;
+                    (playing, waiting) = (true, None);
                     show(Change::Loading(false));
+                }
+                EVENT_PROPERTY_CHANGE if ev.reply_userdata == DOWNLOADED => {
+                    waiting = waiting.map(|_| Instant::now());
                 }
                 EVENT_PROPERTY_CHANGE => match change(ev) {
                     Some(Change::Loading(_)) if !playing => {}
                     Some(c) => {
                         match c {
+                            Change::Loading(on) => waiting = on.then(Instant::now),
                             Change::Position(p) => pos = p,
                             Change::Duration(d) => duration = d,
                             _ => {}
@@ -425,7 +451,7 @@ impl Player {
                         continue;
                     }
                     let Some(why) = failure(end, playing, pos, duration) else { break End::Finished };
-                    (playing, added) = (false, None);
+                    (playing, added, waiting) = (false, None, None);
                     show(Change::Failed(why.into()));
                 }
                 _ => {}
@@ -528,7 +554,9 @@ mod tests {
                 FORMAT_STRING => &raw const empty as *const c_void,
                 _ => yes,
             };
-            assert!(event(i as u64 + 1, *format, data).is_some());
+            let id = i as u64 + 1;
+            // DOWNLOADED serve solo a `wait`, nella barra non si vede
+            assert_eq!(event(id, *format, data).is_some(), id != DOWNLOADED);
         }
     }
 }

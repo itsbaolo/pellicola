@@ -439,7 +439,7 @@ export component PlayerPage inherits Rectangle {
     property <bool> awake: true;
     property <string> menu;
     property <bool> failed: Playback.error != "";
-    property <bool> controls: !root.failed && (root.awake || Playback.paused || root.menu != "");
+    property <bool> controls: !root.failed && (root.awake || Playback.loading || Playback.paused || root.menu != "");
     changed failed => {
         root.menu = "";
         root.wake();
