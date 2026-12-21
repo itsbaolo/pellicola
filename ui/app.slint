@@ -1,4 +1,5 @@
 import { LineEdit, ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
 
 export struct Movie {
     id: string,
@@ -63,17 +64,6 @@ export struct Detail {
     // regia, sceneggiatura e cast principale
     people: [PersonCard],
     loading: bool,
-}
-
-global Theme {
-    out property <color> bg: #0e0f13;
-    out property <color> surface: #1a1c23;
-    out property <color> text: #eef0f4;
-    out property <color> muted: #8b93a3;
-    out property <color> accent: #f0b429;
-    out property <color> accent-hover: #f7c654;
-    out property <color> on-accent: #17130a;
-    out property <color> danger: #ff7a7a;
 }
 
 // Le card chiedono la loro locandina quando nascono, cioè quando arrivano vicino allo schermo.
