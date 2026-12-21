@@ -593,6 +593,7 @@ fn main() -> Result<(), slint::PlatformError> {
         bar.set_paused(false);
         bar.set_loading(true);
         bar.set_error("".into());
+        bar.set_view("no".into());
         // capitoli e tracce del film di prima
         show_change(&ui, player::Change::Chapters(Vec::new()));
         show_change(&ui, player::Change::Tracks { audio: Default::default(), subtitles: Default::default() });

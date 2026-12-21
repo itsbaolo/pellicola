@@ -44,6 +44,15 @@ export global Playback {
         { value: "1.5", label: "1,5×" },
         { value: "2", label: "2×" },
     ];
+    // formato dell'immagine: "fill" o un valore di `video-aspect-override`
+    in-out property <string> view: "no";
+    out property <[MenuOption]> views: [
+        { value: "no", label: "Originale" },
+        { value: "fill", label: "Riempi lo schermo" },
+        { value: "16:9", label: "Forza 16:9" },
+        { value: "4:3", label: "Forza 4:3" },
+        { value: "2.35:1", label: "Forza 2.35:1" },
+    ];
 
     // posizione del capitolo a quel secondo, -1 se il film non ha capitoli
     pure callback chapter-at(float) -> int;
@@ -73,6 +82,11 @@ export global Playback {
     public function toggle-mute() {
         root.muted = !root.muted;
         root.command(["set", "mute", root.muted ? "yes" : "no"]);
+    }
+    public function set-view(v: string) {
+        root.view = v;
+        root.command(["set", "panscan", v == "fill" ? "1" : "0"]);
+        root.command(["set", "video-aspect-override", v == "fill" ? "no" : v]);
     }
     // Dopo un errore mpv resta acceso, con le scelte fatte (tracce, volume, velocità): si riapre il film dov'era.
     public function retry() {
@@ -285,14 +299,14 @@ component MenuRow inherits Rectangle {
     ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
-// Menu di un pulsante della barra: "chapters", "subtitles", "audio" o "speed". Largo quanto le sue voci.
+// Menu di un pulsante della barra: "chapters", "subtitles", "audio", "view" o "speed". Largo quanto le sue voci.
 component Menu inherits Rectangle {
     in property <string> kind;
     in property <length> widest;
     in property <length> tallest;
     callback close();
 
-    property <int> count: root.kind == "chapters" ? Playback.chapters.length : root.kind == "subtitles" ? Playback.subtitles.length : root.kind == "audio" ? Playback.audio.length : Playback.speeds.length;
+    property <int> count: root.kind == "chapters" ? Playback.chapters.length : root.kind == "subtitles" ? Playback.subtitles.length : root.kind == "audio" ? Playback.audio.length : root.kind == "view" ? Playback.views.length : Playback.speeds.length;
     property <int> current: root.kind == "chapters" ? Playback.chapter-at(Playback.position) : root.kind == "subtitles" ? Playback.subtitles-current : root.kind == "audio" ? Playback.audio-current : 0;
 
     width: clamp(rows.preferred-width + 20px, 200px, root.widest);
@@ -336,6 +350,11 @@ component Menu inherits Rectangle {
                 text: t.label;
                 selected: i == root.current;
                 clicked => { Playback.command(["set", "aid", t.value]); }
+            }
+            for v in root.kind == "view" ? Playback.views : []: MenuRow {
+                text: v.label;
+                selected: v.value == Playback.view;
+                clicked => { Playback.set-view(v.value); }
             }
             for s in root.kind == "speed" ? Playback.speeds : []: MenuRow {
                 text: s.label;
@@ -407,6 +426,7 @@ component PlayerBar inherits Rectangle {
         if Playback.chapters.length > 1: MenuButton { kind: "chapters"; menu <=> root.menu; icon: "\u{e8fd}"; label: "Capitoli"; }
         if Playback.subtitles.length > 0: MenuButton { kind: "subtitles"; menu <=> root.menu; icon: "\u{e7f0}"; label: "Sottotitoli"; }
         if Playback.audio.length > 1: MenuButton { kind: "audio"; menu <=> root.menu; icon: "\u{e7f5}"; label: "Audio"; }
+        MenuButton { kind: "view"; menu <=> root.menu; icon: "\u{e799}"; label: "Immagine"; }
         MenuButton { kind: "speed"; menu <=> root.menu; icon: "\u{ec4a}"; label: "Velocità"; }
         RoundButton { icon: "\u{e740}"; label: "Schermo intero"; clicked => { root.toggle-fullscreen(); } }
     }
