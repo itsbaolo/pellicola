@@ -638,10 +638,9 @@ component HomeRow inherits Rectangle {
     in property <string> title;
     in property <[int]> idx;
     in property <[Movie]> movies;
-    in property <bool> big: false;
     callback clicked(string);
 
-    property <length> pitch: root.big ? 212px : 182px;
+    property <length> pitch: 212px;
     property <length> max-off: max(0px, root.idx.length * root.pitch - 22px - root.width);
     property <length> off: 0px;
     height: 322px;
@@ -662,12 +661,7 @@ component HomeRow inherits Rectangle {
                 x: root.off + n * root.pitch;
                 width: root.pitch;
                 animate x { duration: 220ms; easing: ease-out; }
-                if !root.big: MovieCard {
-                    x: 0;
-                    movie: root.movies[i];
-                    clicked => { root.clicked(root.movies[i].id); }
-                }
-                if root.big: PosterCard {
+                PosterCard {
                     x: 0;
                     movie: root.movies[i];
                     clicked => { root.clicked(root.movies[i].id); }
@@ -859,7 +853,6 @@ component Home inherits Rectangle {
                 x: 0;
                 y: 0;
                 width: parent.width;
-                big: true;
                 title: r.title;
                 idx: r.idx;
                 movies: root.movies;
