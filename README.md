@@ -1,0 +1,103 @@
+<p align="center">
+  <img src="docs/img/testata.svg" alt="Pellicola: i film del tuo server Jellyfin, su Windows" width="100%">
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Rust-2024-f0b429?style=flat-square&logo=rust&logoColor=white&labelColor=1a1c23" alt="Rust, edizione 2024">
+  <img src="https://img.shields.io/badge/Slint-1.19-f0b429?style=flat-square&labelColor=1a1c23" alt="Slint 1.19">
+  <img src="https://img.shields.io/badge/libmpv-OpenGL_3.3-f0b429?style=flat-square&logo=mpv&logoColor=white&labelColor=1a1c23" alt="libmpv su OpenGL 3.3">
+  <img src="https://img.shields.io/badge/Jellyfin-client-f0b429?style=flat-square&logo=jellyfin&logoColor=white&labelColor=1a1c23" alt="Client per Jellyfin">
+</p>
+
+**Pellicola** è un'app desktop per guardare i film del proprio server [Jellyfin](https://jellyfin.org). È nativa, scritta in Rust: niente browser incorporato, una home in stile streaming e un player che riproduce il file originale.
+
+## Cosa sa fare
+
+| Parte | Cosa offre |
+|:---|:---|
+| **Home** | Film da riprendere, consigliati, aggiunti di recente, non ancora visti, e righe per genere, decennio e attore |
+| **Ricerca** | Per titolo, genere, attore o sceneggiatore, anche senza accenti |
+| **Schede** | Voti, trama, trailer, dati tecnici, cast e film simili |
+| **Persone** | Foto, biografia e gli altri film presenti sul server |
+| **Player** | Capitoli sulla barra, tracce audio, sottotitoli, velocità, schermo intero |
+| **Lingue** | Si parte in italiano; con un altro audio si accendono i sottotitoli italiani |
+| **Ripresa** | Il punto raggiunto viene salvato sul server ogni 10 secondi |
+| **Rete** | Se la connessione cade, "Riprova" riparte da dove si era |
+
+## Come funziona
+
+Il video e l'interfaccia condividono la stessa finestra e lo stesso contesto OpenGL: mpv disegna il fotogramma, poi Slint ci disegna sopra i comandi.
+
+```mermaid
+flowchart LR
+    J[("Server Jellyfin")]
+    subgraph P["Pellicola"]
+        direction LR
+        A["API<br/>reqwest"] --> U["Interfaccia<br/>Slint"]
+        M["Player<br/>libmpv"] --> G["Finestra<br/>OpenGL 3.3"]
+        U --> G
+    end
+    J -- "catalogo e locandine" --> A
+    J -- "file originale" --> M
+    M -- "punto raggiunto" --> J
+```
+
+| Tecnologia | A cosa serve |
+|:---|:---|
+| [Rust](https://www.rust-lang.org) | Tutta la logica dell'app |
+| [Slint](https://slint.dev) | L'interfaccia, disegnata in file `.slint` |
+| [libmpv](https://mpv.io) | La riproduzione, con decodifica sulla scheda video |
+| [reqwest](https://github.com/seanmonstar/reqwest) | Le richieste al server, fuori dal thread della finestra |
+| [keyring](https://github.com/open-source-cooperative/keyring-rs) | La sessione nel Gestore credenziali di Windows: si salva il token, mai la password |
+
+## Provarla
+
+Servono Windows, [Rust](https://rustup.rs) e un server Jellyfin raggiungibile.
+
+1. Compila il programma:
+
+   ```powershell
+   cargo build --release
+   ```
+
+2. Copia `libmpv-2.dll` in `target\release`, accanto a `pellicola.exe`. Si trova nei pacchetti `mpv-dev-x86_64` di [mpv-winbuild-cmake](https://github.com/shinchiro/mpv-winbuild-cmake/releases). Senza, l'app si apre ma non riproduce i film.
+
+3. Avviala e inserisci indirizzo del server, utente e password:
+
+   ```powershell
+   .\target\release\pellicola.exe
+   ```
+
+## Tasti del player
+
+| Tasto | Azione |
+|:---|:---|
+| <kbd>Spazio</kbd> | Pausa e ripresa |
+| <kbd>←</kbd> <kbd>→</kbd> | Indietro o avanti di 10 secondi |
+| <kbd>↑</kbd> <kbd>↓</kbd> | Volume |
+| <kbd>M</kbd> | Muto |
+| <kbd>F</kbd> | Schermo intero |
+| <kbd>Esc</kbd> | Esce dallo schermo intero, o chiude il film |
+
+<details>
+<summary><b>Com'è organizzato il codice</b></summary>
+
+| File | Contenuto |
+|:---|:---|
+| `src/main.rs` | Collega interfaccia, rete e player |
+| `src/jellyfin.rs` | API di Jellyfin e sessione |
+| `src/player.rs` | libmpv: comandi, stato, tracce |
+| `src/video.rs` | Il video disegnato sotto l'interfaccia |
+| `src/details.rs` | Testi di schede e profili |
+| `src/posters.rs` | Cache su disco delle locandine |
+| `ui/` | Interfaccia in Slint |
+
+I test si lanciano con `cargo test`.
+
+</details>
+
+## Stato del progetto
+
+In sviluppo. Per ora solo film e solo Windows; le serie TV non ci sono ancora e non c'è un installer.
+
+<sub>Progetto personale, non affiliato a Jellyfin.</sub>
