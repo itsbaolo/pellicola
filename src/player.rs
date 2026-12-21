@@ -35,7 +35,9 @@ const EVENT_END_FILE: c_int = 7;
 const EVENT_FILE_LOADED: c_int = 8;
 const EVENT_PLAYBACK_RESTART: c_int = 21;
 const EVENT_PROPERTY_CHANGE: c_int = 22;
+const END_FILE_REASON_EOF: c_int = 0;
 const END_FILE_REASON_ERROR: c_int = 4;
+const ERROR_LOADING_FAILED: c_int = -13;
 const FORMAT_NONE: c_int = 0;
 const FORMAT_STRING: c_int = 1;
 const FORMAT_FLAG: c_int = 3;
@@ -138,6 +140,21 @@ pub enum Change {
     Speed(f64),
     Chapters(Vec<Chapter>),
     Tracks { audio: Tracks, subtitles: Tracks },
+    /// Il film si è fermato: mpv resta acceso e aspetta che la barra lo riapra (`Playback.retry`) o lo chiuda.
+    Failed(String),
+}
+
+/// Perché il film si è fermato, `None` se è finito davvero. Quando cade la rete mpv non segnala un errore:
+/// arriva alla fine dei dati scaricati, come a fine film.
+fn failure(end: &EndFile, playing: bool, pos: f64, duration: f64) -> Option<&'static str> {
+    match (end.reason, end.error) {
+        (END_FILE_REASON_EOF, _) if playing && duration - pos < 60.0 => None,
+        (END_FILE_REASON_ERROR, ERROR_LOADING_FAILED) if !playing => {
+            Some("Il film non si apre: il server non risponde o il file non c'è più")
+        }
+        (END_FILE_REASON_ERROR, _) if !playing => Some("Il file del film non si può riprodurre"),
+        _ => Some("Il film si è interrotto: controlla la connessione con il server"),
+    }
 }
 
 /// Tracce tra cui scegliere.
@@ -352,17 +369,19 @@ impl Player {
         show: impl Fn(Change),
     ) -> (f64, Result<(), String>) {
         // Se si chiude prima che il video parta, resta il punto di partenza.
-        let mut pos = self.start;
+        let (mut pos, mut duration) = (self.start, 0.0);
         let mut playing = false;
-        let mut loaded = false;
-        let mut waiting = Vec::new();
+        // sottotitoli già aggiunti al file aperto; `None` se non è ancora aperto
+        let mut added = None;
+        let mut external = Vec::new();
         let mut last_report = std::time::Instant::now();
         let result = loop {
-            waiting.extend(subtitles.try_iter());
-            if loaded {
-                for (url, title, lang) in waiting.drain(..) {
-                    self.h.command(&["sub-add", &url, "auto", &title, &lang]);
+            external.extend(subtitles.try_iter());
+            if let Some(n) = &mut added {
+                for (url, title, lang) in &external[*n..] {
+                    self.h.command(&["sub-add", url, "auto", title, lang]);
                 }
+                *n = external.len();
             }
             if last_report.elapsed().as_secs() >= 10 {
                 let _ = progress.send(pos);
@@ -371,7 +390,7 @@ impl Player {
             let ev = unsafe { &*(self.lib.wait_event)(self.h.0, 1.0) };
             match ev.id {
                 EVENT_SHUTDOWN => break Ok(()),
-                EVENT_FILE_LOADED => loaded = true,
+                EVENT_FILE_LOADED => added = Some(0),
                 // primo fotogramma pronto (anche dopo un salto)
                 EVENT_PLAYBACK_RESTART => {
                     playing = true;
@@ -380,8 +399,10 @@ impl Player {
                 EVENT_PROPERTY_CHANGE => match change(ev) {
                     Some(Change::Loading(_)) if !playing => {}
                     Some(c) => {
-                        if let Change::Position(p) = c {
-                            pos = p;
+                        match c {
+                            Change::Position(p) => pos = p,
+                            Change::Duration(d) => duration = d,
+                            _ => {}
                         }
                         show(c);
                     }
@@ -389,11 +410,13 @@ impl Player {
                 },
                 EVENT_END_FILE => {
                     let end = unsafe { &*(ev.data as *const EndFile) };
-                    break if end.reason == END_FILE_REASON_ERROR {
-                        Err("Impossibile riprodurre il film".into())
-                    } else {
-                        Ok(())
-                    };
+                    // chiuso da noi: segue EVENT_SHUTDOWN
+                    if !matches!(end.reason, END_FILE_REASON_EOF | END_FILE_REASON_ERROR) {
+                        continue;
+                    }
+                    let Some(why) = failure(end, playing, pos, duration) else { break Ok(()) };
+                    (playing, added) = (false, None);
+                    show(Change::Failed(why.into()));
                 }
                 _ => {}
             }
@@ -464,6 +487,17 @@ mod tests {
         );
         assert_eq!(subtitles.current, 0); // nessuna accesa
         assert_eq!(tracks(&[], "sub").list, []); // niente "Nessuno" se non c'è scelta
+    }
+
+    #[test]
+    fn film_finito_o_interrotto() {
+        let end = |reason, error| EndFile { reason, error };
+        let why = |end: EndFile, playing, pos| failure(&end, playing, pos, 7200.0).unwrap_or("finito");
+        assert_eq!(why(end(END_FILE_REASON_EOF, 0), true, 7199.0), "finito");
+        assert!(why(end(END_FILE_REASON_EOF, 0), true, 3600.0).contains("interrotto")); // rete caduta a metà
+        assert!(why(end(END_FILE_REASON_ERROR, 0), true, 3600.0).contains("interrotto"));
+        assert!(why(end(END_FILE_REASON_ERROR, ERROR_LOADING_FAILED), false, 0.0).contains("non si apre"));
+        assert!(why(end(END_FILE_REASON_ERROR, -17), false, 0.0).contains("non si può riprodurre"));
     }
 
     #[test]

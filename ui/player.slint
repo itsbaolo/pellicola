@@ -1,6 +1,6 @@
 // Schermata del player: solo i controlli, il video lo disegna mpv sotto la scena (src/video.rs).
 import { ScrollView } from "std-widgets.slint";
-import { Theme } from "theme.slint";
+import { Theme, PillButton } from "theme.slint";
 
 export struct Chapter {
     title: string,
@@ -27,6 +27,8 @@ export global Playback {
     // "1999 · 2 h 19 min · VM14"
     in property <string> meta;
     in property <string> overview;
+    // perché il film si è fermato, vuoto se va tutto bene
+    in-out property <string> error;
     in property <[Chapter]> chapters;
     in property <[MenuOption]> audio;
     in property <[MenuOption]> subtitles;
@@ -71,6 +73,15 @@ export global Playback {
     public function toggle-mute() {
         root.muted = !root.muted;
         root.command(["set", "mute", root.muted ? "yes" : "no"]);
+    }
+    // Dopo un errore mpv resta acceso, con le scelte fatte (tracce, volume, velocità): si riapre il film dov'era.
+    public function retry() {
+        root.error = "";
+        root.loading = true;
+        root.paused = false;
+        root.command(["set", "pause", "no"]);
+        root.command(["set", "start", "" + root.position]);
+        root.command(["playlist-play-index", "0"]);
     }
     public pure function clock(seconds: float) -> string {
         let t = floor(max(0, seconds));
@@ -427,7 +438,12 @@ export component PlayerPage inherits Rectangle {
 
     property <bool> awake: true;
     property <string> menu;
-    property <bool> controls: root.awake || Playback.paused || root.menu != "";
+    property <bool> failed: Playback.error != "";
+    property <bool> controls: !root.failed && (root.awake || Playback.paused || root.menu != "");
+    changed failed => {
+        root.menu = "";
+        root.wake();
+    }
     // I sottotitoli salgono sopra la barra finché si vede.
     changed controls => { Playback.command(["set", "sub-pos", root.controls ? "80" : "100"]); }
     function wake() {
@@ -450,6 +466,10 @@ export component PlayerPage inherits Rectangle {
             if e.text == Key.Escape && root.menu == "" { root.stop(); return accept; }
             root.wake();
             if e.text == Key.Escape { root.menu = ""; return accept; }
+            if root.failed {
+                if e.text == " " || e.text == Key.Return { Playback.retry(); }
+                return accept;
+            }
             if e.text == " " { Playback.toggle-pause(); return accept; }
             if e.text == Key.LeftArrow { Playback.skip(-10); return accept; }
             if e.text == Key.RightArrow { Playback.skip(10); return accept; }
@@ -482,6 +502,32 @@ export component PlayerPage inherits Rectangle {
                 animate opacity { duration: 200ms; }
                 close => { root.close(); }
                 toggle-fullscreen => { root.toggle-fullscreen(); }
+            }
+            if root.failed: Rectangle {
+                background: black;
+                // clic e rotella non arrivano al player
+                TouchArea { scroll-event => { accept } }
+                VerticalLayout {
+                    width: min(520px, parent.width - 96px);
+                    height: self.preferred-height;
+                    spacing: 12px;
+                    Text { text: Playback.title; color: Theme.muted; font-size: 15px; font-weight: 600; horizontal-alignment: center; overflow: elide; }
+                    Text {
+                        text: Playback.error;
+                        color: Theme.text;
+                        font-size: 22px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        alignment: center;
+                        padding-top: 16px;
+                        spacing: 12px;
+                        PillButton { text: "Riprova"; primary: true; clicked => { Playback.retry(); } }
+                        PillButton { text: "Chiudi"; clicked => { root.close(); } }
+                    }
+                }
             }
         }
     }

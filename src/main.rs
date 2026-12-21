@@ -459,6 +459,7 @@ fn show_change(ui: &AppWindow, change: player::Change) {
         Change::Volume(v) => bar.set_volume(v as f32),
         Change::Muted(on) => bar.set_muted(on),
         Change::Loading(on) => bar.set_loading(on),
+        Change::Failed(why) => bar.set_error(why.into()),
         Change::Speed(v) => bar.set_speed(v as f32),
         Change::Tracks { audio, subtitles } => {
             let options = |t: player::Tracks| {
@@ -585,6 +586,7 @@ fn main() -> Result<(), slint::PlatformError> {
         bar.set_duration(known.duration);
         bar.set_paused(false);
         bar.set_loading(true);
+        bar.set_error("".into());
         // capitoli e tracce del film di prima
         show_change(&ui, player::Change::Chapters(Vec::new()));
         show_change(&ui, player::Change::Tracks { audio: Default::default(), subtitles: Default::default() });
