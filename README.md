@@ -19,7 +19,8 @@
 | **Ricerca** | Per titolo, genere, attore o sceneggiatore, anche senza accenti |
 | **Schede** | Voti, trama, trailer, dati tecnici, cast e film simili |
 | **Persone** | Foto, biografia e gli altri film presenti sul server |
-| **Player** | Capitoli sulla barra, tracce audio, sottotitoli, velocità, schermo intero |
+| **Player** | Capitoli sulla barra, tracce audio, sottotitoli, velocità, formato dell'immagine, schermo intero |
+| **Sottotitoli** | Dimensione, colore e sfondo a scelta, ricordati sul PC |
 | **Lingue** | Si parte in italiano; con un altro audio si accendono i sottotitoli italiani |
 | **Ripresa** | Il punto raggiunto viene salvato sul server ogni 10 secondi |
 | **Rete** | Se la connessione cade, "Riprova" riparte da dove si era |
@@ -77,6 +78,7 @@ Servono Windows, [Rust](https://rustup.rs) e un server Jellyfin raggiungibile.
 | <kbd>↑</kbd> <kbd>↓</kbd> | Volume |
 | <kbd>M</kbd> | Muto |
 | <kbd>F</kbd> | Schermo intero |
+| <kbd>I</kbd> | Informazioni tecniche |
 | <kbd>Esc</kbd> | Esce dallo schermo intero, o chiude il film |
 
 <details>
