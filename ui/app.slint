@@ -832,7 +832,8 @@ component Home inherits Rectangle {
             }
             HorizontalLayout {
                 alignment: center;
-                Text { text: root.hero-text; width: min(680px, root.width - 64px); color: #ffffffd8; font-size: 15px; wrap: word-wrap; max-height: 44px; overflow: elide; horizontal-alignment: center; }
+                // due righe: con max-height il layout riserva lo stesso lo spazio del testo intero
+                Text { text: root.hero-text; width: min(680px, root.width - 64px); height: min(44px, self.preferred-height); color: #ffffffd8; font-size: 15px; wrap: word-wrap; overflow: elide; horizontal-alignment: center; }
             }
             HorizontalLayout {
                 alignment: center;

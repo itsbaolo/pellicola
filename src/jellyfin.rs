@@ -120,8 +120,8 @@ pub struct Item {
     // Date ISO 8601 (si ordinano come testo): uscita del film e aggiunta alla libreria.
     pub premiere_date: Option<String>,
     pub date_created: Option<String>,
-    // I campi qui sotto arrivano solo nella richiesta del singolo film (generi e persone anche
-    // nell'elenco, per la ricerca).
+    // I campi qui sotto arrivano solo nella richiesta del singolo film (nell'elenco anche trama per
+    // il banner, generi e persone per la ricerca).
     pub overview: Option<String>,
     #[serde(default)]
     pub taglines: Vec<String>,
@@ -232,8 +232,8 @@ pub fn movies(s: &Session, device_id: &str) -> Result<Vec<Item>, String> {
         // Senza CollapseBoxSetItems=false, se l'utente "raggruppa i film in collezioni"
         // al posto dei film arrivano le raccolte, che non si possono riprodurre.
         "/Users/{}/Items?IncludeItemTypes=Movie&Recursive=true&SortBy=SortName&CollapseBoxSetItems=false\
-         &Fields=OriginalTitle,Genres,People,DateCreated",
-s.user_id
+         &Fields=OriginalTitle,Genres,People,DateCreated,Overview",
+        s.user_id
     );
     let r: ItemsResponse = get(s, device_id, &path)?.json().map_err(|e| format!("Risposta non valida: {e}"))?;
     Ok(r.items)
@@ -481,6 +481,7 @@ mod tests {
         let req = server.join().unwrap();
         assert!(req.starts_with("GET /Users/u1/Items?IncludeItemTypes=Movie"));
         assert!(req.contains("CollapseBoxSetItems=false"));
+        assert!(req.contains("Overview"));
         assert!(req.contains("Token=\"tok\""));
     }
 
