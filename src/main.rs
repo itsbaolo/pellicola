@@ -459,6 +459,16 @@ fn show_change(ui: &AppWindow, change: player::Change) {
         Change::Volume(v) => bar.set_volume(v as f32),
         Change::Muted(on) => bar.set_muted(on),
         Change::Loading(on) => bar.set_loading(on),
+        Change::Speed(v) => bar.set_speed(v as f32),
+        Change::Tracks { audio, subtitles } => {
+            let options = |t: player::Tracks| {
+                model(t.list.into_iter().map(|(value, label)| MenuOption { value: value.into(), label: label.into() }).collect())
+            };
+            bar.set_audio_current(audio.current);
+            bar.set_audio(options(audio));
+            bar.set_subtitles_current(subtitles.current);
+            bar.set_subtitles(options(subtitles));
+        }
         Change::Chapters(list) => {
             bar.set_chapters(model(list.into_iter().map(|c| Chapter { title: c.title.into(), time: c.time as f32 }).collect()))
         }
@@ -575,7 +585,9 @@ fn main() -> Result<(), slint::PlatformError> {
         bar.set_duration(known.duration);
         bar.set_paused(false);
         bar.set_loading(true);
-        bar.set_chapters(ModelRc::default());
+        // capitoli e tracce del film di prima
+        show_change(&ui, player::Change::Chapters(Vec::new()));
+        show_change(&ui, player::Change::Tracks { audio: Default::default(), subtitles: Default::default() });
         ui.set_notice("".into());
         ui.set_playing(true);
         let control = player.control();
@@ -681,7 +693,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let weak = ui.as_weak();
     ui.global::<Playback>().on_chapter_at(move |seconds| {
         let chapters = weak.unwrap().global::<Playback>().get_chapters();
-        chapters.iter().take_while(|c| c.time <= seconds).last().map(|c| c.title).unwrap_or_default()
+        chapters.iter().take_while(|c| c.time <= seconds).count() as i32 - 1
     });
 
     let result = ui.run();

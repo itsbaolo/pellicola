@@ -1,7 +1,7 @@
 //! Riproduzione con libmpv, caricata a runtime da libmpv-2.dll
 //! (così il programma parte e si compila anche senza la DLL). Il video lo disegna `video.rs`.
 
-use crate::video;
+use crate::{details, video};
 use libloading::Library;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -36,6 +36,7 @@ const EVENT_PLAYBACK_RESTART: c_int = 21;
 const EVENT_PROPERTY_CHANGE: c_int = 22;
 const END_FILE_REASON_ERROR: c_int = 4;
 const FORMAT_NONE: c_int = 0;
+const FORMAT_STRING: c_int = 1;
 const FORMAT_FLAG: c_int = 3;
 const FORMAT_DOUBLE: c_int = 5;
 
@@ -46,8 +47,6 @@ pub struct Lib {
     command_async: unsafe extern "C" fn(RawHandle, u64, *const *const c_char) -> c_int,
     wait_event: unsafe extern "C" fn(RawHandle, f64) -> *const Event,
     observe_property: unsafe extern "C" fn(RawHandle, u64, *const c_char, c_int) -> c_int,
-    get_property_string: unsafe extern "C" fn(RawHandle, *const c_char) -> *mut c_char,
-    free: unsafe extern "C" fn(*mut c_void),
     terminate_destroy: unsafe extern "C" fn(RawHandle),
     pub render_create: unsafe extern "C" fn(*mut RawHandle, RawHandle, *mut video::Param) -> c_int,
     pub render_set_update_callback: unsafe extern "C" fn(RawHandle, extern "C" fn(*mut c_void), *mut c_void),
@@ -70,8 +69,6 @@ pub fn lib() -> Result<&'static Lib, String> {
             command_async: *lib.get(b"mpv_command_async\0").map_err(missing)?,
             wait_event: *lib.get(b"mpv_wait_event\0").map_err(missing)?,
             observe_property: *lib.get(b"mpv_observe_property\0").map_err(missing)?,
-            get_property_string: *lib.get(b"mpv_get_property_string\0").map_err(missing)?,
-            free: *lib.get(b"mpv_free\0").map_err(missing)?,
             terminate_destroy: *lib.get(b"mpv_terminate_destroy\0").map_err(missing)?,
             render_create: *lib.get(b"mpv_render_context_create\0").map_err(missing)?,
             render_set_update_callback: *lib.get(b"mpv_render_context_set_update_callback\0").map_err(missing)?,
@@ -102,20 +99,6 @@ impl Handle {
         let mut ptrs: Vec<*const c_char> = owned.iter().map(|a| a.as_ptr()).collect();
         ptrs.push(std::ptr::null());
         unsafe { (lib.command_async)(self.0, 0, ptrs.as_ptr()) };
-    }
-
-    /// Valore di una proprietà (gli elenchi in JSON), vuoto se manca. Aspetta mpv: mai dal thread dell'interfaccia.
-    fn property(self, name: &CStr) -> String {
-        let Ok(lib) = lib() else { return String::new() };
-        unsafe {
-            let p = (lib.get_property_string)(self.0, name.as_ptr());
-            if p.is_null() {
-                return String::new();
-            }
-            let value = CStr::from_ptr(p).to_string_lossy().into_owned();
-            (lib.free)(p as *mut c_void);
-            value
-        }
     }
 
     /// Solo dopo aver liberato l'eventuale contesto di disegno, altrimenti mpv interrompe il programma.
@@ -151,7 +134,108 @@ pub enum Change {
     Volume(f64),
     Muted(bool),
     Loading(bool),
+    Speed(f64),
     Chapters(Vec<Chapter>),
+    Tracks { audio: Tracks, subtitles: Tracks },
+}
+
+/// Tracce tra cui scegliere.
+#[derive(Debug, PartialEq, Default)]
+pub struct Tracks {
+    /// (valore per `aid` o `sid`, nome da mostrare)
+    pub list: Vec<(String, String)>,
+    /// Posizione nell'elenco di quella in uso, -1 se nessuna.
+    pub current: i32,
+}
+
+/// Una voce di `track-list`.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+struct Track {
+    id: i64,
+    #[serde(rename = "type")]
+    kind: String,
+    #[serde(default)]
+    title: String,
+    lang: Option<String>,
+    #[serde(default)]
+    codec: String,
+    #[serde(default)]
+    demux_channel_count: i32,
+    #[serde(default)]
+    forced: bool,
+    #[serde(default)]
+    hearing_impaired: bool,
+    #[serde(default)]
+    selected: bool,
+}
+
+/// Nome dai dati della traccia. Il titolo scritto nel file ripete lingua e formato e porta sigle
+/// di chi lo ha fatto: serve solo a riconoscere forzati, non udenti e commento, spesso non segnalati.
+fn label(t: &Track) -> String {
+    let title = t.title.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| title.contains(w));
+    let lang = t.lang.as_deref();
+    let mut name = if t.kind == "audio" {
+        let layout = match t.demux_channel_count {
+            1 => "mono",
+            2 => "stereo",
+            6 => "5.1",
+            7 => "6.1",
+            8 => "7.1",
+            _ => "",
+        };
+        details::audio(lang, &t.codec, layout)
+    } else {
+        details::language(lang)
+    };
+    if t.kind == "sub" {
+        if t.forced || has(&["forced", "forzat", "cartelli", "signs"]) {
+            name += " · Forzati";
+        } else if t.hearing_impaired || has(&["sdh", "[cc]", "non udenti"]) {
+            name += " · Non udenti";
+        }
+    }
+    if has(&["comment"]) {
+        name += " · Commento";
+    }
+    name
+}
+
+/// Tracce di un tipo ("audio" o "sub") dalla proprietà `track-list` di mpv, con nomi tutti diversi.
+fn tracks(all: &[Track], kind: &str) -> Tracks {
+    let found: Vec<&Track> = all.iter().filter(|t| t.kind == kind).collect();
+    let mut names: Vec<String> = found.iter().map(|t| label(t)).collect();
+    if kind == "sub" {
+        // Due uguali: si distinguono dal formato (testo o immagini).
+        let plain = names.clone();
+        for (name, t) in names.iter_mut().zip(&found) {
+            if plain.iter().filter(|p| *p == name).count() > 1 {
+                let format = match t.codec.as_str() {
+                    "subrip" => "SRT".to_string(),
+                    "hdmv_pgs_subtitle" => "PGS".into(),
+                    "dvd_subtitle" => "DVD".into(),
+                    other => other.to_uppercase(),
+                };
+                *name += &format!(" · {format}");
+            }
+        }
+    }
+    let mut list: Vec<(String, String)> = Vec::new();
+    for (i, t) in found.iter().enumerate() {
+        // Ancora uguali: "(2)", "(3)"...
+        let name = match names[..i].iter().filter(|n| **n == names[i]).count() {
+            0 => names[i].clone(),
+            n => format!("{} ({})", names[i], n + 1),
+        };
+        list.push((t.id.to_string(), name));
+    }
+    let mut current = found.iter().position(|t| t.selected).map_or(-1, |i| i as i32);
+    if kind == "sub" && !list.is_empty() {
+        list.insert(0, ("no".into(), "Nessuno".into()));
+        current += 1;
+    }
+    Tracks { list, current }
 }
 
 #[derive(Debug, PartialEq, serde::Deserialize)]
@@ -172,13 +256,17 @@ fn chapters(json: &str) -> Vec<Chapter> {
 }
 
 /// Proprietà seguite: la posizione nell'elenco (+1) è il numero con cui mpv le rimanda.
-const OBSERVED: [(&CStr, c_int); 6] = [
+const OBSERVED: [(&CStr, c_int); 9] = [
     (c"time-pos", FORMAT_DOUBLE),
     (c"duration", FORMAT_DOUBLE),
     (c"pause", FORMAT_FLAG),
     (c"volume", FORMAT_DOUBLE),
     (c"mute", FORMAT_FLAG),
     (c"paused-for-cache", FORMAT_FLAG),
+    (c"speed", FORMAT_DOUBLE),
+    // elenchi in JSON
+    (c"chapter-list", FORMAT_STRING),
+    (c"track-list", FORMAT_STRING),
 ];
 
 fn change(ev: &Event) -> Option<Change> {
@@ -188,6 +276,7 @@ fn change(ev: &Event) -> Option<Change> {
     }
     let number = || unsafe { *(p.data as *const f64) };
     let flag = || unsafe { *(p.data as *const c_int) != 0 };
+    let text = || unsafe { CStr::from_ptr(*(p.data as *const *const c_char)) }.to_string_lossy();
     match ev.reply_userdata {
         1 => Some(Change::Position(number())),
         2 => Some(Change::Duration(number())),
@@ -195,6 +284,12 @@ fn change(ev: &Event) -> Option<Change> {
         4 => Some(Change::Volume(number())),
         5 => Some(Change::Muted(flag())),
         6 => Some(Change::Loading(flag())),
+        7 => Some(Change::Speed(number())),
+        8 => Some(Change::Chapters(chapters(&text()))),
+        9 => {
+            let all: Vec<Track> = serde_json::from_str(&text()).unwrap_or_default();
+            Some(Change::Tracks { audio: tracks(&all, "audio"), subtitles: tracks(&all, "sub") })
+        }
         _ => None,
     }
 }
@@ -247,11 +342,11 @@ impl Player {
     }
 
     /// Attende la fine della riproduzione e restituisce l'ultima posizione in secondi.
-    /// `subtitles` (indirizzo, titolo) si aggiungono a file caricato; `progress` riceve la posizione ogni 10 secondi,
+    /// `subtitles` (indirizzo, titolo, lingua) si aggiungono a file caricato; `progress` riceve la posizione ogni 10 secondi,
     /// `show` ogni cambiamento da mostrare nella barra.
     pub fn wait(
         self,
-        subtitles: &[(String, String)],
+        subtitles: &[(String, String, String)],
         mut progress: impl FnMut(f64),
         show: impl Fn(Change),
     ) -> Result<f64, String> {
@@ -268,9 +363,8 @@ impl Player {
             match ev.id {
                 EVENT_SHUTDOWN => break Ok(pos),
                 EVENT_FILE_LOADED => {
-                    show(Change::Chapters(chapters(&self.h.property(c"chapter-list"))));
-                    for (url, title) in subtitles {
-                        self.h.command(&["sub-add", url, "auto", title]);
+                    for (url, title, lang) in subtitles {
+                        self.h.command(&["sub-add", url, "auto", title, lang]);
                     }
                 }
                 // primo fotogramma pronto (anche dopo un salto)
@@ -318,6 +412,52 @@ mod tests {
     }
 
     #[test]
+    fn nomi_delle_tracce() {
+        // titoli presi da file veri
+        let all: Vec<Track> = serde_json::from_str(
+            r#"[{"id":1,"type":"video","codec":"hevc","selected":true},
+                {"id":1,"type":"audio","lang":"ita","title":"AC3 5.1 ITA","codec":"ac3","demux-channel-count":6},
+                {"id":2,"type":"audio","lang":"eng","title":"English","codec":"dts","demux-channel-count":2,"selected":true},
+                {"id":3,"type":"audio","lang":"eng","title":"ENG Commentary","codec":"aac","demux-channel-count":2},
+                {"id":4,"type":"audio","title":"Surround","codec":"eac3","demux-channel-count":4},
+                {"id":1,"type":"sub","lang":"ita","title":"Forced ITA Sp33dy94","codec":"ass"},
+                {"id":2,"type":"sub","lang":"ita","title":"Dialoghi","codec":"hdmv_pgs_subtitle"},
+                {"id":3,"type":"sub","lang":"ita","title":"Cartelli","codec":"hdmv_pgs_subtitle","forced":true},
+                {"id":4,"type":"sub","lang":"ita","title":"ITA Completi","codec":"subrip"},
+                {"id":5,"type":"sub","lang":"ita","title":"ITA Completi OCR","codec":"subrip"},
+                {"id":6,"type":"sub","lang":"en-US","title":"English [CC]","codec":"subrip"}]"#,
+        )
+        .unwrap();
+        let names = |t: &Tracks| t.list.iter().map(|(id, name)| format!("{id} {name}")).collect::<Vec<_>>();
+        let audio = tracks(&all, "audio");
+        assert_eq!(
+            names(&audio),
+            [
+                "1 Italiano · Dolby Digital 5.1",
+                "2 Inglese · DTS Stereo",
+                "3 Inglese · AAC Stereo · Commento",
+                "4 Lingua non indicata · Dolby Digital+",
+            ]
+        );
+        assert_eq!(audio.current, 1);
+        let subtitles = tracks(&all, "sub");
+        assert_eq!(
+            names(&subtitles),
+            [
+                "no Nessuno",
+                "1 Italiano · Forzati · ASS",
+                "2 Italiano · PGS",
+                "3 Italiano · Forzati · PGS",
+                "4 Italiano · SRT",
+                "5 Italiano · SRT (2)",
+                "6 Inglese · Non udenti",
+            ]
+        );
+        assert_eq!(subtitles.current, 0); // nessuna accesa
+        assert_eq!(tracks(&[], "sub").list, []); // niente "Nessuno" se non c'è scelta
+    }
+
+    #[test]
     fn cambiamenti_da_mpv() {
         let event = |id: u64, format, data: *const c_void| {
             let mut p = EventProperty { name: std::ptr::null(), format, data };
@@ -332,8 +472,13 @@ mod tests {
         // prima che il file si apra i valori non ci sono
         assert_eq!(event(1, FORMAT_NONE, std::ptr::null()), None);
         // ogni proprietà seguita ha il suo caso, con il formato giusto
+        let empty = c"[]".as_ptr();
         for (i, (_, format)) in OBSERVED.iter().enumerate() {
-            let data = if *format == FORMAT_DOUBLE { secs } else { yes };
+            let data = match *format {
+                FORMAT_DOUBLE => secs,
+                FORMAT_STRING => &raw const empty as *const c_void,
+                _ => yes,
+            };
             assert!(event(i as u64 + 1, *format, data).is_some());
         }
     }

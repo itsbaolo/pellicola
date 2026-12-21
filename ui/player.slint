@@ -1,10 +1,17 @@
 // Schermata del player: solo i controlli, il video lo disegna mpv sotto la scena (src/video.rs).
+import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 
 export struct Chapter {
     title: string,
     // inizio, in secondi
     time: float,
+}
+
+// Voce di un menu, con il valore da dare a mpv.
+export struct MenuOption {
+    value: string,
+    label: string,
 }
 
 export global Playback {
@@ -21,9 +28,23 @@ export global Playback {
     in property <string> meta;
     in property <string> overview;
     in property <[Chapter]> chapters;
+    in property <[MenuOption]> audio;
+    in property <[MenuOption]> subtitles;
+    // posizione negli elenchi, -1 se nessuna
+    in property <int> audio-current: -1;
+    in property <int> subtitles-current: -1;
+    in property <float> speed: 1;
+    out property <[MenuOption]> speeds: [
+        { value: "0.5", label: "0,5×" },
+        { value: "0.75", label: "0,75×" },
+        { value: "1", label: "Normale" },
+        { value: "1.25", label: "1,25×" },
+        { value: "1.5", label: "1,5×" },
+        { value: "2", label: "2×" },
+    ];
 
-    // titolo del capitolo a quel secondo, vuoto se il film non ha capitoli
-    pure callback chapter-at(float) -> string;
+    // posizione del capitolo a quel secondo, -1 se il film non ha capitoli
+    pure callback chapter-at(float) -> int;
     // comando di mpv con i suoi argomenti
     callback command([string]);
 
@@ -68,12 +89,14 @@ component RoundButton inherits Rectangle {
     in property <string> label;
     in property <length> size: 44px;
     in property <bool> flat: false;
+    // il suo menu è aperto
+    in property <bool> open: false;
     callback clicked();
 
     width: root.size;
     height: root.size;
     border-radius: root.size / 2;
-    background: ta.has-hover ? #ffffff40 : root.flat ? transparent : #1e2027b0;
+    background: root.open ? #ffffff59 : ta.has-hover ? #ffffff40 : root.flat ? transparent : #1e2027b0;
     animate background { duration: 120ms; }
     accessible-role: button;
     accessible-label: root.label;
@@ -191,7 +214,7 @@ component Timeline inherits Rectangle {
         height: 30px;
         border-radius: 8px;
         background: #14161be8;
-        property <string> chapter: Playback.chapter-at(root.pointed * Playback.duration);
+        property <string> chapter: Playback.chapters[Playback.chapter-at(root.pointed * Playback.duration)].title;
         tip := Text {
             text: Playback.clock(root.pointed * Playback.duration) + (parent.chapter != "" ? "  ·  " + parent.chapter : "");
             color: Theme.text;
@@ -204,7 +227,124 @@ component Timeline inherits Rectangle {
     }
 }
 
+component MenuRow inherits Rectangle {
+    // minuto del capitolo
+    in property <string> time;
+    in property <string> text;
+    in property <bool> selected;
+    callback clicked();
+
+    height: 40px;
+    border-radius: 10px;
+    background: ta.has-hover ? #ffffff1f : transparent;
+    accessible-role: button;
+    accessible-label: root.time != "" ? root.time + " " + root.text : root.text;
+    accessible-checkable: true;
+    accessible-checked: root.selected;
+    accessible-action-default => { root.clicked(); }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 16px;
+        spacing: 10px;
+        Text {
+            width: 16px;
+            text: root.selected ? "\u{e73e}" : "";
+            font-family: "Segoe Fluent Icons";
+            font-size: 14px;
+            color: Theme.accent;
+            vertical-alignment: center;
+        }
+        if root.time != "": Text {
+            width: 56px;
+            text: root.time;
+            font-size: 13px;
+            color: Theme.muted;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.text;
+            font-size: 15px;
+            font-weight: root.selected ? 700 : 400;
+            color: root.selected ? Theme.text : #c3c9d4;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// Menu di un pulsante della barra: "chapters", "subtitles", "audio" o "speed". Largo quanto le sue voci.
+component Menu inherits Rectangle {
+    in property <string> kind;
+    in property <length> widest;
+    in property <length> tallest;
+    callback close();
+
+    property <int> count: root.kind == "chapters" ? Playback.chapters.length : root.kind == "subtitles" ? Playback.subtitles.length : root.kind == "audio" ? Playback.audio.length : Playback.speeds.length;
+    property <int> current: root.kind == "chapters" ? Playback.chapter-at(Playback.position) : root.kind == "subtitles" ? Playback.subtitles-current : root.kind == "audio" ? Playback.audio-current : 0;
+
+    width: clamp(rows.preferred-width + 20px, 200px, root.widest);
+    height: min(root.count * 40px + 20px, root.tallest);
+    border-radius: 20px;
+    border-width: 1px;
+    border-color: #ffffff1a;
+    background: #14161bf2;
+
+    // Si apre con la voce in uso al centro.
+    function center() {
+        list.content-y = -clamp((root.current + 0.5) * 40px - list.height / 2, 0px, max(0px, root.count * 40px - list.height));
+    }
+    init => { root.center(); }
+    changed kind => { root.center(); }
+
+    // clic e rotella sul menu non arrivano al video
+    TouchArea { scroll-event => { accept } }
+    list := ScrollView {
+        x: 10px;
+        y: 10px;
+        width: parent.width - 20px;
+        height: parent.height - 20px;
+        content-width: self.visible-width;
+        content-height: root.count * 40px;
+        rows := VerticalLayout {
+            width: list.visible-width;
+            alignment: start;
+            for c[i] in root.kind == "chapters" ? Playback.chapters : []: MenuRow {
+                time: Playback.clock(c.time);
+                text: c.title;
+                selected: i == root.current;
+                clicked => { Playback.seek(c.time); root.close(); }
+            }
+            for t[i] in root.kind == "subtitles" ? Playback.subtitles : []: MenuRow {
+                text: t.label;
+                selected: i == root.current;
+                clicked => { Playback.command(["set", "sid", t.value]); }
+            }
+            for t[i] in root.kind == "audio" ? Playback.audio : []: MenuRow {
+                text: t.label;
+                selected: i == root.current;
+                clicked => { Playback.command(["set", "aid", t.value]); }
+            }
+            for s in root.kind == "speed" ? Playback.speeds : []: MenuRow {
+                text: s.label;
+                selected: abs(s.value.to-float() - Playback.speed) < 0.01;
+                clicked => { Playback.command(["set", "speed", s.value]); }
+            }
+        }
+    }
+}
+
+component MenuButton inherits RoundButton {
+    in property <string> kind;
+    in-out property <string> menu;
+    open: root.menu == root.kind;
+    clicked => { root.menu = root.menu == root.kind ? "" : root.kind; }
+}
+
 component PlayerBar inherits Rectangle {
+    // menu aperto, vuoto se nessuno
+    in-out property <string> menu;
     callback close();
     callback toggle-fullscreen();
 
@@ -232,7 +372,7 @@ component PlayerBar inherits Rectangle {
     VerticalLayout {
         x: 48px;
         y: root.height - 104px - self.preferred-height;
-        width: root.width * 0.55;
+        width: min(root.width * 0.55, buttons.x - 72px);
         height: self.preferred-height;
         spacing: 4px;
         Text { text: Playback.meta; color: #a9b0bd; font-size: 14px; font-weight: 600; }
@@ -246,12 +386,18 @@ component PlayerBar inherits Rectangle {
             overflow: elide;
         }
     }
-    RoundButton {
+    // I menu senza scelta non hanno il pulsante.
+    buttons := HorizontalLayout {
         x: root.width - self.width - 48px;
         y: root.height - 152px;
-        icon: "\u{e740}";
-        label: "Schermo intero";
-        clicked => { root.toggle-fullscreen(); }
+        width: self.preferred-width;
+        height: 44px;
+        spacing: 12px;
+        if Playback.chapters.length > 1: MenuButton { kind: "chapters"; menu <=> root.menu; icon: "\u{e8fd}"; label: "Capitoli"; }
+        if Playback.subtitles.length > 0: MenuButton { kind: "subtitles"; menu <=> root.menu; icon: "\u{e7f0}"; label: "Sottotitoli"; }
+        if Playback.audio.length > 1: MenuButton { kind: "audio"; menu <=> root.menu; icon: "\u{e7f5}"; label: "Audio"; }
+        MenuButton { kind: "speed"; menu <=> root.menu; icon: "\u{ec4a}"; label: "Velocità"; }
+        RoundButton { icon: "\u{e740}"; label: "Schermo intero"; clicked => { root.toggle-fullscreen(); } }
     }
     Timeline { x: 48px; y: root.height - 86px; width: root.width - 96px; }
     Text { x: 48px; y: root.height - 54px; text: Playback.clock(Playback.position); color: #a9b0bd; font-size: 13px; font-weight: 600; }
@@ -263,6 +409,14 @@ component PlayerBar inherits Rectangle {
         font-size: 13px;
         font-weight: 600;
     }
+    if root.menu != "": Menu {
+        x: root.width - self.width - 48px;
+        y: root.height - 166px - self.height;
+        kind: root.menu;
+        widest: min(560px, root.width - 96px);
+        tallest: min(420px, root.height - 260px);
+        close => { root.menu = ""; }
+    }
 }
 
 export component PlayerPage inherits Rectangle {
@@ -272,7 +426,8 @@ export component PlayerPage inherits Rectangle {
     callback toggle-fullscreen();
 
     property <bool> awake: true;
-    property <bool> controls: root.awake || Playback.paused;
+    property <string> menu;
+    property <bool> controls: root.awake || Playback.paused || root.menu != "";
     // I sottotitoli salgono sopra la barra finché si vede.
     changed controls => { Playback.command(["set", "sub-pos", root.controls ? "80" : "100"]); }
     function wake() {
@@ -292,8 +447,9 @@ export component PlayerPage inherits Rectangle {
     FocusScope {
         init => { self.focus(); }
         key-pressed(e) => {
-            if e.text == Key.Escape { root.stop(); return accept; }
+            if e.text == Key.Escape && root.menu == "" { root.stop(); return accept; }
             root.wake();
+            if e.text == Key.Escape { root.menu = ""; return accept; }
             if e.text == " " { Playback.toggle-pause(); return accept; }
             if e.text == Key.LeftArrow { Playback.skip(-10); return accept; }
             if e.text == Key.RightArrow { Playback.skip(10); return accept; }
@@ -309,7 +465,8 @@ export component PlayerPage inherits Rectangle {
             mouse-cursor: root.controls ? default : none;
             changed mouse-x => { root.wake(); }
             changed mouse-y => { root.wake(); }
-            clicked => { Playback.toggle-pause(); }
+            // con un menu aperto il clic fuori lo chiude e basta
+            clicked => { if root.menu != "" { root.menu = ""; } else { Playback.toggle-pause(); } }
             double-clicked => { root.toggle-fullscreen(); }
             scroll-event(e) => {
                 Playback.set-volume(Playback.volume + (e.delta-y > 0 ? 5 : -5));
@@ -319,6 +476,7 @@ export component PlayerPage inherits Rectangle {
 
             if Playback.loading: Text { y: parent.height / 2 + 72px; text: "Caricamento..."; color: Theme.text; font-size: 18px; }
             PlayerBar {
+                menu <=> root.menu;
                 opacity: root.controls ? 1 : 0;
                 visible: self.opacity > 0;
                 animate opacity { duration: 200ms; }

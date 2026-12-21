@@ -310,9 +310,9 @@ pub fn stream_url(s: &Session, id: &str) -> String {
     format!("{}/Videos/{id}/stream?static=true", s.server_url)
 }
 
-/// Sottotitoli in file separati (quelli dentro il video li vede già mpv): (indirizzo, titolo).
+/// Sottotitoli in file separati (quelli dentro il video li vede già mpv): (indirizzo, titolo, lingua).
 /// Riguardano la prima versione del film, la stessa che apre `stream_url`.
-pub fn external_subtitles(s: &Session, item: &Item) -> Vec<(String, String)> {
+pub fn external_subtitles(s: &Session, item: &Item) -> Vec<(String, String, String)> {
     let Some(source) = item.media_sources.first() else { return Vec::new() };
     source
         .media_streams
@@ -325,7 +325,7 @@ pub fn external_subtitles(s: &Session, item: &Item) -> Vec<(String, String)> {
                 "{}/Videos/{}/{}/Subtitles/{}/Stream.{format}",
                 s.server_url, item.id, source.id, m.index
             );
-            (url, m.display_title.clone().unwrap_or_default())
+            (url, m.display_title.clone().unwrap_or_default(), m.language.clone().unwrap_or_default())
         })
         .collect()
 }
@@ -536,7 +536,7 @@ mod tests {
             r#"{"Id":"m1","Name":"Alien","MediaSources":[{"Id":"src1","MediaStreams":[
                 {"Index":0,"Type":"Video","Codec":"hevc"},
                 {"Index":2,"Type":"Subtitle","Codec":"subrip","IsExternal":false},
-                {"Index":3,"Type":"Subtitle","Codec":"subrip","IsExternal":true,"DisplayTitle":"Ita"},
+                {"Index":3,"Type":"Subtitle","Codec":"subrip","IsExternal":true,"DisplayTitle":"Ita","Language":"ita"},
                 {"Index":4,"Type":"Subtitle","Codec":"ass","IsExternal":true}]}]}"#,
         )
         .unwrap();
@@ -544,8 +544,8 @@ mod tests {
         assert_eq!(
             subs,
             vec![
-                ("http://srv/Videos/m1/src1/Subtitles/3/Stream.srt".to_string(), "Ita".to_string()),
-                ("http://srv/Videos/m1/src1/Subtitles/4/Stream.ass".to_string(), String::new()),
+                ("http://srv/Videos/m1/src1/Subtitles/3/Stream.srt".to_string(), "Ita".to_string(), "ita".to_string()),
+                ("http://srv/Videos/m1/src1/Subtitles/4/Stream.ass".to_string(), String::new(), String::new()),
             ]
         );
     }
