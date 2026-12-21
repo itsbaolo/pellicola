@@ -8,6 +8,7 @@ mod posters;
 mod video;
 
 use jellyfin::TICKS_PER_SEC;
+use player::End;
 use slint::{Model, ModelRc, Rgb8Pixel, SharedPixelBuffer, SharedString, VecModel};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -448,6 +449,11 @@ fn open_url(url: &str) -> Result<(), String> {
         .map_err(|e| format!("Impossibile aprire il browser: {e}"))
 }
 
+fn leave_player(ui: &AppWindow) {
+    ui.set_playing(false);
+    ui.window().set_fullscreen(false);
+}
+
 /// Porta nella barra del player un cambiamento arrivato da mpv.
 fn show_change(ui: &AppWindow, change: player::Change) {
     use player::Change;
@@ -605,7 +611,7 @@ fn main() -> Result<(), slint::PlatformError> {
             };
             let (add_subtitle, subtitles) = mpsc::channel();
             let (progress, positions) = mpsc::channel();
-            let (pos, result) = std::thread::scope(|scope| {
+            let (pos, end) = std::thread::scope(|scope| {
                 // Le richieste al server stanno in un altro thread: se tarda, barra e chiusura rispondono lo stesso.
                 let (s, dev, id, weak, report) = (&s, &dev, &id, &weak, &report);
                 scope.spawn(move || {
@@ -627,32 +633,41 @@ fn main() -> Result<(), slint::PlatformError> {
                         let _ = report(positions.try_iter().last().unwrap_or(pos), "/Progress");
                     }
                 });
-                let end = player.wait(subtitles, progress, show);
-                let error = end.1.clone().err();
+                let (pos, end) = player.wait(subtitles, progress, show);
                 let _ = weak.upgrade_in_event_loop(move |ui| {
-                    ui.set_playing(false);
-                    ui.window().set_fullscreen(false);
-                    if let Some(e) = error {
-                        ui.set_notice(e.into());
+                    if end == End::Finished {
+                        // shortcut: la scheda si apre dopo la risposta del server (film segnato come visto); se non risponde si aspetta il timeout
+                        return ui.global::<Playback>().set_loading(true);
+                    }
+                    leave_player(&ui);
+                    if end == End::NoVideo {
+                        ui.set_notice("La scheda video non riesce a mostrare il film".into());
                     }
                 });
-                end
+                (pos, end)
             });
             let saved = report(pos, "/Stopped").and_then(|_| jellyfin::item(&s, &dev, &id));
-            let _ = weak.upgrade_in_event_loop(move |ui| match saved {
-                Ok(it) => {
-                    // posizione, "Continua a guardare" e banner cambiano insieme
-                    load_movies(&ui);
-                    let fresh = to_movie(&it);
-                    let mut d = ui.get_detail();
-                    if d.id == id.as_str() {
-                        d.position = fresh.position;
-                        d.resume = resume_label(fresh.position);
-                        ui.set_detail(d);
-                    }
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                if end == End::Finished {
+                    leave_player(&ui);
+                    ui.set_person_open(false);
+                    open_detail(&ui, &id);
                 }
-                Err(e) if result.is_ok() => ui.set_notice(format!("Punto di ripresa non salvato: {e}").into()),
-                Err(_) => {}
+                match saved {
+                    Ok(it) => {
+                        // posizione, "Continua a guardare" e banner cambiano insieme
+                        load_movies(&ui);
+                        let fresh = to_movie(&it);
+                        let mut d = ui.get_detail();
+                        if d.id == id.as_str() {
+                            d.position = fresh.position;
+                            d.resume = resume_label(fresh.position);
+                            ui.set_detail(d);
+                        }
+                    }
+                    Err(e) if end != End::NoVideo => ui.set_notice(format!("Punto di ripresa non salvato: {e}").into()),
+                    Err(_) => {}
+                }
             });
         });
         *cur.borrow_mut() = Some((control, thread));

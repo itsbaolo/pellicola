@@ -312,6 +312,16 @@ fn change(ev: &Event) -> Option<Change> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum End {
+    /// Arrivato in fondo.
+    Finished,
+    /// Chiuso dall'utente, anche dopo un errore.
+    Closed,
+    /// La scheda video non riesce a disegnarlo.
+    NoVideo,
+}
+
 pub struct Player {
     lib: &'static Lib,
     h: Handle,
@@ -367,7 +377,7 @@ impl Player {
         subtitles: Receiver<(String, String, String)>,
         progress: Sender<f64>,
         show: impl Fn(Change),
-    ) -> (f64, Result<(), String>) {
+    ) -> (f64, End) {
         // Se si chiude prima che il video parta, resta il punto di partenza.
         let (mut pos, mut duration) = (self.start, 0.0);
         let mut playing = false;
@@ -375,7 +385,7 @@ impl Player {
         let mut added = None;
         let mut external = Vec::new();
         let mut last_report = std::time::Instant::now();
-        let result = loop {
+        let end = loop {
             external.extend(subtitles.try_iter());
             if let Some(n) = &mut added {
                 for (url, title, lang) in &external[*n..] {
@@ -389,7 +399,7 @@ impl Player {
             }
             let ev = unsafe { &*(self.lib.wait_event)(self.h.0, 1.0) };
             match ev.id {
-                EVENT_SHUTDOWN => break Ok(()),
+                EVENT_SHUTDOWN => break End::Closed,
                 EVENT_FILE_LOADED => added = Some(0),
                 // primo fotogramma pronto (anche dopo un salto)
                 EVENT_PLAYBACK_RESTART => {
@@ -414,7 +424,7 @@ impl Player {
                     if !matches!(end.reason, END_FILE_REASON_EOF | END_FILE_REASON_ERROR) {
                         continue;
                     }
-                    let Some(why) = failure(end, playing, pos, duration) else { break Ok(()) };
+                    let Some(why) = failure(end, playing, pos, duration) else { break End::Finished };
                     (playing, added) = (false, None);
                     show(Change::Failed(why.into()));
                 }
@@ -422,11 +432,7 @@ impl Player {
             }
         };
         self.control.0.lock().unwrap().take();
-        if video::close(self.h) {
-            (pos, result)
-        } else {
-            (pos, Err("La scheda video non riesce a mostrare il film".into()))
-        }
+        (pos, if video::close(self.h) { end } else { End::NoVideo })
     }
 }
 
