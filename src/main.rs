@@ -595,49 +595,62 @@ fn main() -> Result<(), slint::PlatformError> {
         let weak = ui.as_weak();
         let thread = std::thread::spawn(move || {
             let dev = jellyfin::device_id();
-            let ticks = |secs: f64| (secs * TICKS_PER_SEC) as i64;
-            let _ = jellyfin::report_playback(&s, &dev, &id, ticks(start), "");
-            // Senza risposta si guarda il film senza trama e sottotitoli esterni.
-            let subtitles = jellyfin::item(&s, &dev, &id)
-                .map(|it| {
-                    let (meta, overview) = (meta(&it), it.overview.clone().unwrap_or_default());
-                    let _ = weak.upgrade_in_event_loop(move |ui| {
-                        ui.global::<Playback>().set_meta(meta.into());
-                        ui.global::<Playback>().set_overview(overview.into());
-                    });
-                    jellyfin::external_subtitles(&s, &it)
-                })
-                .unwrap_or_default();
-            // Avanzamento periodico: se il programma si chiude male la posizione non va persa.
-            let progress = |pos| {
-                let _ = jellyfin::report_playback(&s, &dev, &id, ticks(pos), "/Progress");
+            let report = |secs: f64, event: &str| {
+                jellyfin::report_playback(&s, &dev, &id, (secs * TICKS_PER_SEC) as i64, event)
             };
             let show = |change| {
                 let _ = weak.upgrade_in_event_loop(move |ui| show_change(&ui, change));
             };
-            let result = player.wait(&subtitles, progress, show);
-            // Se il film non parte non si tocca il punto di ripresa salvato.
-            let pos = *result.as_ref().unwrap_or(&start);
-            let saved = jellyfin::report_playback(&s, &dev, &id, ticks(pos), "/Stopped")
-                .and_then(|_| jellyfin::item(&s, &dev, &id));
-            let _ = weak.upgrade_in_event_loop(move |ui| {
-                ui.set_playing(false);
-                ui.window().set_fullscreen(false);
-                match (result, saved) {
-                    (Err(e), _) => ui.set_notice(e.into()),
-                    (Ok(_), Err(e)) => ui.set_notice(format!("Punto di ripresa non salvato: {e}").into()),
-                    (Ok(_), Ok(it)) => {
-                        // posizione, "Continua a guardare" e banner cambiano insieme
-                        load_movies(&ui);
-                        let fresh = to_movie(&it);
-                        let mut d = ui.get_detail();
-                        if d.id == id.as_str() {
-                            d.position = fresh.position;
-                            d.resume = resume_label(fresh.position);
-                            ui.set_detail(d);
+            let (add_subtitle, subtitles) = mpsc::channel();
+            let (progress, positions) = mpsc::channel();
+            let (pos, result) = std::thread::scope(|scope| {
+                // Le richieste al server stanno in un altro thread: se tarda, barra e chiusura rispondono lo stesso.
+                let (s, dev, id, weak, report) = (&s, &dev, &id, &weak, &report);
+                scope.spawn(move || {
+                    let _ = report(start, "");
+                    // Senza risposta si guarda il film senza trama e sottotitoli esterni.
+                    if let Ok(it) = jellyfin::item(s, dev, id) {
+                        let (meta, overview) = (meta(&it), it.overview.clone().unwrap_or_default());
+                        let _ = weak.upgrade_in_event_loop(move |ui| {
+                            ui.global::<Playback>().set_meta(meta.into());
+                            ui.global::<Playback>().set_overview(overview.into());
+                        });
+                        for subtitle in jellyfin::external_subtitles(s, &it) {
+                            let _ = add_subtitle.send(subtitle);
                         }
                     }
+                    // Avanzamento periodico: se il programma si chiude male la posizione non va persa.
+                    while let Ok(pos) = positions.recv() {
+                        // dopo un ritardo conta solo l'ultima
+                        let _ = report(positions.try_iter().last().unwrap_or(pos), "/Progress");
+                    }
+                });
+                let end = player.wait(subtitles, progress, show);
+                let error = end.1.clone().err();
+                let _ = weak.upgrade_in_event_loop(move |ui| {
+                    ui.set_playing(false);
+                    ui.window().set_fullscreen(false);
+                    if let Some(e) = error {
+                        ui.set_notice(e.into());
+                    }
+                });
+                end
+            });
+            let saved = report(pos, "/Stopped").and_then(|_| jellyfin::item(&s, &dev, &id));
+            let _ = weak.upgrade_in_event_loop(move |ui| match saved {
+                Ok(it) => {
+                    // posizione, "Continua a guardare" e banner cambiano insieme
+                    load_movies(&ui);
+                    let fresh = to_movie(&it);
+                    let mut d = ui.get_detail();
+                    if d.id == id.as_str() {
+                        d.position = fresh.position;
+                        d.resume = resume_label(fresh.position);
+                        ui.set_detail(d);
+                    }
                 }
+                Err(e) if result.is_ok() => ui.set_notice(format!("Punto di ripresa non salvato: {e}").into()),
+                Err(_) => {}
             });
         });
         *cur.borrow_mut() = Some((control, thread));

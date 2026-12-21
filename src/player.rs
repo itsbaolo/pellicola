@@ -4,6 +4,7 @@
 use crate::{details, video};
 use libloading::Library;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
+use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 
 pub type RawHandle = *mut c_void;
@@ -341,32 +342,36 @@ impl Player {
         self.control.clone()
     }
 
-    /// Attende la fine della riproduzione e restituisce l'ultima posizione in secondi.
-    /// `subtitles` (indirizzo, titolo, lingua) si aggiungono a file caricato; `progress` riceve la posizione ogni 10 secondi,
-    /// `show` ogni cambiamento da mostrare nella barra.
+    /// Segue il film fino alla fine: ultima posizione in secondi e come è finito.
+    /// `subtitles` (indirizzo, titolo, lingua) può arrivare anche a film iniziato; `progress` riceve la posizione
+    /// ogni 10 secondi, `show` ogni cambiamento da mostrare nella barra.
     pub fn wait(
         self,
-        subtitles: &[(String, String, String)],
-        mut progress: impl FnMut(f64),
+        subtitles: Receiver<(String, String, String)>,
+        progress: Sender<f64>,
         show: impl Fn(Change),
-    ) -> Result<f64, String> {
+    ) -> (f64, Result<(), String>) {
         // Se si chiude prima che il video parta, resta il punto di partenza.
         let mut pos = self.start;
         let mut playing = false;
+        let mut loaded = false;
+        let mut waiting = Vec::new();
         let mut last_report = std::time::Instant::now();
         let result = loop {
+            waiting.extend(subtitles.try_iter());
+            if loaded {
+                for (url, title, lang) in waiting.drain(..) {
+                    self.h.command(&["sub-add", &url, "auto", &title, &lang]);
+                }
+            }
             if last_report.elapsed().as_secs() >= 10 {
-                progress(pos);
+                let _ = progress.send(pos);
                 last_report = std::time::Instant::now();
             }
             let ev = unsafe { &*(self.lib.wait_event)(self.h.0, 1.0) };
             match ev.id {
-                EVENT_SHUTDOWN => break Ok(pos),
-                EVENT_FILE_LOADED => {
-                    for (url, title, lang) in subtitles {
-                        self.h.command(&["sub-add", url, "auto", title, lang]);
-                    }
-                }
+                EVENT_SHUTDOWN => break Ok(()),
+                EVENT_FILE_LOADED => loaded = true,
                 // primo fotogramma pronto (anche dopo un salto)
                 EVENT_PLAYBACK_RESTART => {
                     playing = true;
@@ -387,14 +392,18 @@ impl Player {
                     break if end.reason == END_FILE_REASON_ERROR {
                         Err("Impossibile riprodurre il film".into())
                     } else {
-                        Ok(pos)
+                        Ok(())
                     };
                 }
                 _ => {}
             }
         };
         self.control.0.lock().unwrap().take();
-        if video::close(self.h) { result } else { Err("La scheda video non riesce a mostrare il film".into()) }
+        if video::close(self.h) {
+            (pos, result)
+        } else {
+            (pos, Err("La scheda video non riesce a mostrare il film".into()))
+        }
     }
 }
 
