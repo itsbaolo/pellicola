@@ -533,11 +533,9 @@ fn main() -> Result<(), slint::PlatformError> {
                     (Err(e), _) => ui.set_notice(e.into()),
                     (Ok(_), Err(e)) => ui.set_notice(format!("Punto di ripresa non salvato: {e}").into()),
                     (Ok(_), Ok(it)) => {
+                        // posizione, "Continua a guardare" e banner cambiano insieme
+                        load_movies(&ui);
                         let fresh = to_movie(&it);
-                        update_movie(&ui, &id, |m| {
-                            m.position = fresh.position;
-                            m.duration = fresh.duration;
-                        });
                         let mut d = ui.get_detail();
                         if d.id == id.as_str() {
                             d.position = fresh.position;
