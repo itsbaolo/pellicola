@@ -474,6 +474,7 @@ fn show_change(ui: &AppWindow, change: player::Change) {
             bar.set_audio_current(audio.current);
             bar.set_audio(options(audio));
             bar.set_subtitles_current(subtitles.current);
+            bar.set_subtitles_pictures(subtitles.pictures);
             bar.set_subtitles(options(subtitles));
         }
         Change::Chapters(list) => {
@@ -482,11 +483,27 @@ fn show_change(ui: &AppWindow, change: player::Change) {
     }
 }
 
+/// Stile dei sottotitoli scelto nel menu del player.
+fn subtitle_style(ui: &AppWindow) -> player::SubtitleStyle {
+    let bar = ui.global::<Playback>();
+    player::SubtitleStyle {
+        size: bar.get_subtitle_size(),
+        yellow: bar.get_subtitle_color() == 1,
+        boxed: bar.get_subtitle_box() == 1,
+    }
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     // OpenGL normale, non ES: nello stesso contesto disegna anche mpv (`video.rs`).
     slint::BackendSelector::new().require_opengl_with_version(3, 3).select()?;
     let ui = AppWindow::new()?;
     start_posters(&ui);
+
+    let style = player::SubtitleStyle::load();
+    let bar = ui.global::<Playback>();
+    bar.set_subtitle_size(style.size);
+    bar.set_subtitle_color(style.yellow.into());
+    bar.set_subtitle_box(style.boxed.into());
 
     if let Some(s) = jellyfin::load_session() {
         ui.set_server_url(s.server_url.into());
@@ -578,7 +595,7 @@ fn main() -> Result<(), slint::PlatformError> {
         }
         let start = start as f64;
         let header = format!(r#"Authorization: MediaBrowser Token="{}""#, s.token);
-        let player = match player::start(&jellyfin::stream_url(&s, &id), &header, start) {
+        let player = match player::start(&jellyfin::stream_url(&s, &id), &header, start, &subtitle_style(&ui)) {
             Ok(p) => p,
             Err(e) => return ui.set_notice(e.into()),
         };
@@ -718,6 +735,18 @@ fn main() -> Result<(), slint::PlatformError> {
         if let Some(c) = ctl() {
             let args: Vec<SharedString> = args.iter().collect();
             c.command(&args.iter().map(SharedString::as_str).collect::<Vec<_>>());
+        }
+    });
+
+    let weak = ui.as_weak();
+    let ctl = control.clone();
+    ui.global::<Playback>().on_subtitle_style_changed(move || {
+        let style = subtitle_style(&weak.unwrap());
+        style.save();
+        if let Some(c) = ctl() {
+            for (name, value) in style.options() {
+                c.command(&["set", name, value]);
+            }
         }
     });
 

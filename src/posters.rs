@@ -5,9 +5,14 @@ use std::path::{Path, PathBuf};
 /// Larghezza chiesta al server: basta per le card fino a uno schermo al 125%.
 pub const WIDTH: u32 = 240;
 
-pub fn dir() -> PathBuf {
+/// Cartella dei dati dell'app su questo PC.
+pub fn data_dir() -> PathBuf {
     let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    base.join("pellicola").join("img").join(WIDTH.to_string())
+    base.join("pellicola")
+}
+
+pub fn dir() -> PathBuf {
+    data_dir().join("img").join(WIDTH.to_string())
 }
 
 /// Il tag cambia quando cambia l'immagine sul server: con il tag nel nome la cache non invecchia.
@@ -40,7 +45,7 @@ pub fn load<T>(
 }
 
 /// Scrive a parte e poi rinomina: una chiusura a metà non lascia file troncati.
-fn save(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub fn save(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir)?;
     }

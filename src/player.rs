@@ -1,7 +1,7 @@
 //! Riproduzione con libmpv, caricata a runtime da libmpv-2.dll
 //! (così il programma parte e si compila anche senza la DLL). Il video lo disegna `video.rs`.
 
-use crate::{details, video};
+use crate::{details, posters, video};
 use libloading::Library;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -142,6 +142,59 @@ impl Control {
     }
 }
 
+/// Aspetto dei sottotitoli, uguale per tutti i film e ricordato su questo PC.
+#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct SubtitleStyle {
+    /// 0 piccoli, 1 normali, 2 grandi.
+    pub size: i32,
+    pub yellow: bool,
+    /// Riquadro scuro dietro al testo.
+    pub boxed: bool,
+}
+
+impl Default for SubtitleStyle {
+    fn default() -> Self {
+        SubtitleStyle { size: 1, yellow: false, boxed: false }
+    }
+}
+
+impl SubtitleStyle {
+    fn file() -> std::path::PathBuf {
+        posters::data_dir().join("sottotitoli.json")
+    }
+
+    pub fn load() -> Self {
+        std::fs::read(Self::file()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    }
+
+    pub fn save(&self) {
+        // Se il disco non si può scrivere lo stile vale fino alla chiusura dell'app.
+        let _ = posters::save(&Self::file(), &serde_json::to_vec(self).unwrap_or_default());
+    }
+
+    /// Opzioni di mpv. Sui sottotitoli a immagini ha effetto solo la dimensione.
+    pub fn options(&self) -> [(&'static str, &'static str); 6] {
+        [
+            (
+                "sub-scale",
+                match self.size {
+                    0 => "0.75",
+                    2 => "1.4",
+                    _ => "1",
+                },
+            ),
+            ("sub-color", if self.yellow { "#FFE14D" } else { "#FFFFFF" }),
+            ("sub-border-style", if self.boxed { "background-box" } else { "outline-and-shadow" }),
+            ("sub-back-color", "#B0000000"),
+            // margine del riquadro; senza riquadro sarebbe un'ombra
+            ("sub-shadow-offset", if self.boxed { "6" } else { "0" }),
+            // I sottotitoli ASS hanno colori propri: si cambiano solo se l'utente ha chiesto altro.
+            ("sub-ass-override", if self.yellow || self.boxed { "force" } else { "scale" }),
+        ]
+    }
+}
+
 /// Cosa è cambiato in mpv, da mostrare nella barra.
 #[derive(Debug, PartialEq)]
 pub enum Change {
@@ -178,6 +231,8 @@ pub struct Tracks {
     pub list: Vec<(String, String)>,
     /// Posizione nell'elenco di quella in uso, -1 se nessuna.
     pub current: i32,
+    /// Quella in uso è fatta di immagini (PGS, DVD): colore e sfondo non si possono cambiare.
+    pub pictures: bool,
     /// Sottotitoli adatti all'audio in uso (valore per `sid`), `None` se non c'è ancora un audio.
     automatic: Option<String>,
 }
@@ -298,8 +353,9 @@ fn tracks(all: &[Track], kind: &str) -> Tracks {
         list.insert(0, ("no".into(), "Nessuno".into()));
         current += 1;
     }
+    let pictures = found.iter().any(|t| t.selected && ["hdmv_pgs_subtitle", "dvd_subtitle"].contains(&t.codec.as_str()));
     let automatic = if kind == "sub" { automatic_subtitles(all) } else { None };
-    Tracks { list, current, automatic }
+    Tracks { list, current, pictures, automatic }
 }
 
 #[derive(Debug, PartialEq, serde::Deserialize)]
@@ -379,7 +435,7 @@ pub struct Player {
 }
 
 /// Prepara la riproduzione da `start` secondi; il film si apre al primo disegno della finestra (`video::open`).
-pub fn start(url: &str, auth_header: &str, start: f64) -> Result<Player, String> {
+pub fn start(url: &str, auth_header: &str, start: f64, style: &SubtitleStyle) -> Result<Player, String> {
     let lib = lib()?;
     let h = unsafe { (lib.create)() };
     if h.is_null() {
@@ -401,7 +457,7 @@ pub fn start(url: &str, auth_header: &str, start: f64) -> Result<Player, String>
         // La barra è visibile in partenza: i sottotitoli le stanno sopra (poi ci pensa `PlayerPage`).
         ("sub-pos", "80"),
     ];
-    for (k, v) in options {
+    for (k, v) in options.into_iter().chain(style.options()) {
         unsafe { (lib.set_option_string)(h, cstr(k).as_ptr(), cstr(v).as_ptr()) };
     }
     let h = Handle(h);
@@ -529,6 +585,19 @@ mod tests {
         assert_eq!(chapters(json), [c("Inizio", 0.0), c("Capitolo 2", 139.5), c("Capitolo 3", 300.0)]);
         assert_eq!(chapters("[]"), []);
         assert_eq!(chapters(""), []); // proprietà non disponibile
+    }
+
+    #[test]
+    fn stile_dei_sottotitoli() {
+        let read = |json: &str| serde_json::from_str::<SubtitleStyle>(json).unwrap();
+        let yellow = SubtitleStyle { yellow: true, ..Default::default() };
+        assert_eq!(read(&serde_json::to_string(&yellow).unwrap()), yellow);
+        // file incompleto o con un valore strano: si torna al normale
+        assert_eq!(read("{}"), SubtitleStyle::default());
+        assert!(read(r#"{"size":9}"#).options().contains(&("sub-scale", "1")));
+        // gli ASS si toccano solo se serve
+        assert!(SubtitleStyle::default().options().contains(&("sub-ass-override", "scale")));
+        assert!(yellow.options().contains(&("sub-ass-override", "force")));
     }
 
     #[test]
