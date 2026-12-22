@@ -47,6 +47,13 @@ export struct Profile {
     collection: bool,
 }
 
+// Un file del film (4K, 1080p, montaggi diversi), con la sua scheda tecnica.
+export struct Version {
+    id: string,
+    label: string,
+    facts: [Fact],
+}
+
 export struct Detail {
     id: string,
     title: string,
@@ -66,7 +73,7 @@ export struct Detail {
     trailer-url: string,
     // true se non c'è un trailer e il pulsante apre una ricerca su YouTube
     trailer-search: bool,
-    facts: [Fact],
+    versions: [Version],
     // regia, sceneggiatura e cast principale
     people: [PersonCard],
     loading: bool,
@@ -455,9 +462,28 @@ component HomeRow inherits Rectangle {
     }
 }
 
+// Una chip dei filtri, o una versione nella scheda del film.
+component ChipButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    in property <length> widest: 10000px;
+    callback clicked();
+    width: min(label.preferred-width + 36px, root.widest);
+    height: 36px;
+    border-radius: 18px;
+    background: root.selected ? Theme.accent : ta.has-hover ? #ffffff2e : #ffffff17;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    label := Text { width: root.width - 34px; text: root.text; color: root.selected ? Theme.on-accent : Theme.text; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
 component DetailPage inherits Rectangle {
     callback find();
     in property <Detail> detail;
+    // posizione in `detail.versions`
+    in-out property <int> version;
     in property <[Movie]> similar;
     in property <[Row]> collections;
     // tutti i film: le righe delle collezioni sono indici qui dentro
@@ -580,6 +606,21 @@ component DetailPage inherits Rectangle {
                             }
                         }
 
+                        // Più file dello stesso film: si sceglie quale guardare.
+                        if root.detail.versions.length > 1: VerticalLayout {
+                            spacing: 8px;
+                            for v[i] in root.detail.versions: HorizontalLayout {
+                                alignment: start;
+                                ChipButton {
+                                    text: v.label;
+                                    selected: root.version == i;
+                                    // lo spazio a destra della locandina
+                                    widest: root.width - 354px;
+                                    clicked => { root.version = i; }
+                                }
+                            }
+                        }
+
                         Text {
                             text: root.detail.overview;
                             color: Theme.text;
@@ -607,7 +648,7 @@ component DetailPage inherits Rectangle {
 
                 SectionTitle { text: "Scheda tecnica"; }
                 if root.detail.loading: Text { text: "Caricamento..."; color: Theme.muted; }
-                for f in root.detail.facts: HorizontalLayout {
+                for f in root.detail.versions[root.version].facts: HorizontalLayout {
                     spacing: 20px;
                     Text { text: f.label; width: 130px; color: Theme.muted; font-size: 14px; }
                     Text {
@@ -796,22 +837,6 @@ component ChipArrow inherits Rectangle {
 
 // Filtri della home, una chip per ogni riga di `shown`. Se non ci stanno compaiono le frecce, e le chip
 // tagliate dal bordo si nascondono: si vedono solo chip intere.
-// Una chip dei filtri.
-component ChipButton inherits Rectangle {
-    in property <string> text;
-    in property <bool> selected;
-    callback clicked();
-    width: label.preferred-width + 36px;
-    height: 36px;
-    border-radius: 18px;
-    background: root.selected ? Theme.accent : ta.has-hover ? #ffffff2e : #ffffff17;
-    accessible-role: button;
-    accessible-label: root.text;
-    accessible-action-default => { root.clicked(); }
-    label := Text { text: root.text; color: root.selected ? Theme.on-accent : Theme.text; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
-    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
-}
-
 component Chips inherits Rectangle {
     in property <[Row]> rows;
     in property <[int]> shown;
@@ -1037,6 +1062,8 @@ export component AppWindow inherits Window {
 
     // Filtro della home scelto (-1: tutte le righe; da `rows.length` in poi: i generi).
     in-out property <int> home-sel: -1;
+    // versione scelta del film in `detail`
+    in-out property <int> detail-version;
     function choose-row(i: int) {
         root.home-sel = i;
         // se la pagina è scorsa, si riparte dall'inizio dei risultati lasciando il banner sopra
@@ -1398,6 +1425,7 @@ export component AppWindow inherits Window {
 
     if root.logged-in && !root.playing && root.detail-open: DetailPage {
         detail: root.detail;
+        version <=> root.detail-version;
         similar: root.similar;
         collections: root.detail-collections;
         library: root.movies;

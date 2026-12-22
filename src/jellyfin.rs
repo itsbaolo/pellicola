@@ -166,6 +166,15 @@ pub struct Item {
     pub media_sources: Vec<MediaSource>,
 }
 
+impl Item {
+    /// Porta in testa la versione scelta: sottotitoli, dati tecnici e anteprime si leggono dalla prima.
+    pub fn choose(&mut self, version: &str) {
+        if let Some(i) = self.media_sources.iter().position(|m| m.id == version) {
+            self.media_sources.swap(0, i);
+        }
+    }
+}
+
 #[derive(Deserialize, Debug, PartialEq)]
 #[serde(rename_all = "PascalCase")]
 pub struct Named {
@@ -198,6 +207,8 @@ pub struct Trailer {
 #[serde(rename_all = "PascalCase")]
 pub struct MediaSource {
     pub id: String,
+    /// "4K", "Director's Cut"... o il nome del file.
+    pub name: Option<String>,
     pub container: Option<String>,
     pub size: Option<i64>,
     #[serde(default)]
@@ -338,13 +349,14 @@ pub fn image(s: &Session, device_id: &str, id: &str, kind: &str, max_width: u32)
     Ok(bytes.to_vec())
 }
 
-/// Flusso originale del file, senza transcodifica.
-pub fn stream_url(s: &Session, id: &str) -> String {
-    format!("{}/Videos/{id}/stream?static=true", s.server_url)
+/// Flusso originale del file, senza transcodifica. Con `version` vuota il server dà la prima.
+pub fn stream_url(s: &Session, id: &str, version: &str) -> String {
+    let source = if version.is_empty() { String::new() } else { format!("&mediaSourceId={version}") };
+    format!("{}/Videos/{id}/stream?static=true{source}", s.server_url)
 }
 
 /// Sottotitoli in file separati (quelli dentro il video li vede già mpv): (indirizzo, titolo, lingua).
-/// Riguardano la prima versione del film, la stessa che apre `stream_url`.
+/// Riguardano la prima versione del film: per un'altra serve prima `Item::choose`.
 pub fn external_subtitles(s: &Session, item: &Item) -> Vec<(String, String, String)> {
     let Some(source) = item.media_sources.first() else { return Vec::new() };
     source
@@ -600,6 +612,23 @@ mod tests {
                 ("http://srv/Videos/m1/src1/Subtitles/4/Stream.ass".to_string(), String::new(), String::new()),
             ]
         );
+    }
+
+    #[test]
+    fn versione_scelta() {
+        let mut item: Item = serde_json::from_str(
+            r#"{"Id":"m1","Name":"Alien","MediaSources":[{"Id":"v1","Name":"4K"},{"Id":"v2","Name":"1080p","MediaStreams":[
+                {"Index":3,"Type":"Subtitle","Codec":"subrip","IsExternal":true}]}]}"#,
+        )
+        .unwrap();
+        let s = sessione("http://srv".into());
+        assert!(external_subtitles(&s, &item).is_empty());
+        item.choose("v2");
+        assert_eq!(external_subtitles(&s, &item)[0].0, "http://srv/Videos/m1/v2/Subtitles/3/Stream.srt");
+        item.choose("non c'è");
+        assert_eq!(item.media_sources[0].id, "v2");
+        assert_eq!(stream_url(&s, "m1", "v2"), "http://srv/Videos/m1/stream?static=true&mediaSourceId=v2");
+        assert_eq!(stream_url(&s, "m1", ""), "http://srv/Videos/m1/stream?static=true");
     }
 
     #[test]

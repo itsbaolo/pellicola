@@ -1,6 +1,6 @@
 //! Testi della scheda del film e del profilo delle persone, ricavati dai dati di Jellyfin.
 
-use crate::jellyfin::{Item, MediaStream, Person, PersonDetails, TICKS_PER_SEC};
+use crate::jellyfin::{Item, MediaSource, MediaStream, Person, PersonDetails, TICKS_PER_SEC};
 
 /// "2 h 19 min"; vuoto se la durata non è nota.
 pub fn duration(ticks: Option<i64>) -> String {
@@ -116,8 +116,20 @@ pub fn audio(lang: Option<&str>, codec: &str, layout: &str) -> String {
     format!("{} · {codec} {layout}", language(lang)).trim_end().to_string()
 }
 
-/// Righe (voce, valore) della scheda tecnica; le voci senza dati non compaiono.
-pub fn facts(item: &Item) -> Vec<(String, String)> {
+/// "4,8 GB"
+fn size(src: &MediaSource) -> String {
+    src.size.map(|b| format!("{:.1} GB", b as f64 / 1e9).replace('.', ",")).unwrap_or_default()
+}
+
+/// Nome di una versione tra cui scegliere: "Director's Cut  ·  1080p · H.264  ·  12,3 GB".
+pub fn version(src: &MediaSource) -> String {
+    let picture = src.media_streams.iter().find(|m| m.kind == "Video").map(video).unwrap_or_default();
+    let parts = [src.name.clone().unwrap_or_default(), picture, size(src)];
+    parts.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("  ·  ")
+}
+
+/// Righe (voce, valore) della scheda tecnica, per la versione numero `source`; le voci senza dati non compaiono.
+pub fn facts(item: &Item, source: usize) -> Vec<(String, String)> {
     let people = |kind: &str, max: usize| {
         item.people.iter().filter(|p| p.kind == kind).take(max).map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ")
     };
@@ -127,7 +139,7 @@ pub fn facts(item: &Item) -> Vec<(String, String)> {
         ("Cast", people("Actor", 6)),
         ("Studio", item.studios.iter().take(2).map(|s| s.name.as_str()).collect::<Vec<_>>().join(", ")),
     ];
-    if let Some(src) = item.media_sources.first() {
+    if let Some(src) = item.media_sources.get(source) {
         let streams = |kind: &'static str| src.media_streams.iter().filter(move |m| m.kind == kind);
         rows.push(("Video", streams("Video").next().map(video).unwrap_or_default()));
         let audio = |m: &MediaStream| {
@@ -142,9 +154,8 @@ pub fn facts(item: &Item) -> Vec<(String, String)> {
             }
         }
         rows.push(("Sottotitoli", langs.join(", ")));
-        let size = src.size.map(|b| format!("{:.1} GB", b as f64 / 1e9).replace('.', ",")).unwrap_or_default();
         let container = src.container.as_deref().unwrap_or("").to_uppercase();
-        rows.push(("File", [container, size].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ")));
+        rows.push(("File", [container, size(src)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ")));
     }
     rows.into_iter().filter(|(_, v)| !v.is_empty()).map(|(k, v)| (k.to_string(), v)).collect()
 }
@@ -523,15 +534,19 @@ mod tests {
             r#"{"Id":"k","Name":"Kill Bill: Volume 2",
             "People":[{"Name":"Uma Thurman","Type":"Actor"},{"Name":"Quentin Tarantino","Type":"Director"}],
             "Studios":[{"Name":"Miramax"}],
-            "MediaSources":[{"Id":"s","Container":"mkv","Size":4823169528,"MediaStreams":[
+            "MediaSources":[{"Id":"s","Name":"4K","Container":"mkv","Size":4823169528,"MediaStreams":[
               {"Index":0,"Type":"Video","Codec":"hevc","Width":3840,"Height":1600,"VideoRangeType":"DOVIWithHDR10"},
               {"Index":1,"Type":"Audio","Codec":"ac3","Language":"ita","ChannelLayout":"5.1"},
               {"Index":2,"Type":"Audio","Codec":"dts","Language":"eng","ChannelLayout":"5.1(side)"},
               {"Index":3,"Type":"Subtitle","Codec":"subrip","Language":"ita"},
               {"Index":4,"Type":"Subtitle","Codec":"PGSSUB","Language":"ita"},
-              {"Index":5,"Type":"Subtitle","Codec":"subrip","Language":"eng"}]}]}"#,
+              {"Index":5,"Type":"Subtitle","Codec":"subrip","Language":"eng"}]},
+              {"Id":"t","Container":"avi","MediaStreams":[]}]}"#,
         );
-        let rows = facts(&item);
+        assert_eq!(facts(&item, 1).last(), Some(&("File".to_string(), "AVI".to_string())));
+        assert_eq!(version(&item.media_sources[0]), "4K  ·  4K · HEVC · Dolby Vision  ·  4,8 GB");
+        assert_eq!(version(&item.media_sources[1]), "");
+        let rows = facts(&item, 0);
         let get = |k: &str| rows.iter().find(|(l, _)| l == k).map(|(_, v)| v.as_str());
         assert_eq!(get("Regia"), Some("Quentin Tarantino"));
         assert_eq!(get("Cast"), Some("Uma Thurman"));

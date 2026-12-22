@@ -135,7 +135,14 @@ fn fill_detail(d: &mut Detail, it: &jellyfin::Item) {
     d.resume = resume_label(m.position);
     d.trailer_url = trailer_url.into();
     d.trailer_search = trailer_search;
-    d.facts = model(details::facts(it).into_iter().map(|(label, value)| Fact { label: label.into(), value: value.into() }).collect());
+    // Sempre almeno una: anche senza file la scheda tecnica ha regia e cast.
+    let versions = (0..it.media_sources.len().max(1)).map(|i| {
+        let facts = details::facts(it, i).into_iter().map(|(label, value)| Fact { label: label.into(), value: value.into() });
+        let src = it.media_sources.get(i);
+        let label = src.map(details::version).filter(|l| !l.is_empty()).unwrap_or_else(|| format!("Versione {}", i + 1));
+        Version { id: src.map(|s| s.id.as_str().into()).unwrap_or_default(), label: label.into(), facts: model(facts.collect()) }
+    });
+    d.versions = model(versions.collect());
     d.people = model(cast(it).into_iter().map(to_card).collect());
     d.loading = false;
 }
@@ -330,6 +337,10 @@ fn mark(ui: &AppWindow, id: &str, played: bool) {
 fn open_detail(ui: &AppWindow, id: &str) {
     let Some(s) = jellyfin::load_session() else { return };
     let base = find_movie(ui, id).unwrap_or_default();
+    // Riaprendo lo stesso film resta la versione scelta.
+    if ui.get_detail().id != id {
+        ui.set_detail_version(0);
+    }
     ui.set_detail(Detail {
         id: id.into(),
         title: base.title,
@@ -832,7 +843,11 @@ fn main() -> Result<(), slint::PlatformError> {
         }
         let start = start as f64;
         let header = format!(r#"Authorization: MediaBrowser Token="{}""#, s.token);
-        let player = match player::start(&jellyfin::stream_url(&s, &id), &header, start, &subtitle_style(&ui)) {
+        // Versione scelta nella scheda: vale anche se poi il film riparte dalla home.
+        let detail = ui.get_detail();
+        let version = detail.versions.row_data(ui.get_detail_version() as usize).filter(|_| detail.id == id).map(|v| v.id);
+        let version = version.unwrap_or_default().to_string();
+        let player = match player::start(&jellyfin::stream_url(&s, &id, &version), &header, start, &subtitle_style(&ui)) {
             Ok(p) => p,
             Err(e) => return ui.set_notice(e.into()),
         };
@@ -873,11 +888,12 @@ fn main() -> Result<(), slint::PlatformError> {
             let (progress, positions) = mpsc::channel();
             let (pos, end) = std::thread::scope(|scope| {
                 // Le richieste al server stanno in un altro thread: se tarda, barra e chiusura rispondono lo stesso.
-                let (s, dev, id, weak, report) = (&s, &dev, &id, &weak, &report);
+                let (s, dev, id, version, weak, report) = (&s, &dev, &id, &version, &weak, &report);
                 scope.spawn(move || {
                     let _ = report(start, "");
                     // Senza risposta si guarda il film senza trama e sottotitoli esterni.
-                    if let Ok(it) = jellyfin::item(s, dev, id) {
+                    if let Ok(mut it) = jellyfin::item(s, dev, id) {
+                        it.choose(version);
                         let (meta, overview) = (meta(&it), it.overview.clone().unwrap_or_default());
                         let picture = details::picture(&it);
                         let _ = weak.upgrade_in_event_loop(move |ui| {
