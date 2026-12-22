@@ -17,11 +17,13 @@
 |:---|:---|
 | **Home** | Film da riprendere, Top 10 dei più votati, consigliati, aggiunti di recente, ultime uscite e non ancora visti; i generi sono in un menu in alto |
 | **Ricerca** | Per titolo, genere, attore o sceneggiatore, anche senza accenti |
-| **Schede** | Voti, trama, trailer, dati tecnici, cast e film simili |
+| **Schede** | Voti, trama, trailer, dati tecnici, cast e film simili; se il film ha più versioni si sceglie quale guardare |
 | **Persone** | Foto, biografia e gli altri film presenti sul server |
 | **Collezioni** | Quelle del server, riconosciute da sole: riga nella home, pagina con i film in ordine di uscita e "Fa parte di" nelle schede |
 | **Menu** | Tasto destro su una locandina: riprendi, segna come visto, rimuovi da "Continua a guardare" |
-| **Player** | Capitoli sulla barra, tracce audio, sottotitoli, velocità, formato dell'immagine, schermo intero |
+| **Tastiera** | Home, filtri, generi, ricerca e schede si usano anche senza mouse |
+| **Player** | Capitoli sulla barra, tracce audio, sottotitoli, ritardo di audio e sottotitoli, velocità, formato dell'immagine, schermo intero |
+| **Anteprime** | Passando sulla barra del player si vede la scena, se il server ha generato le anteprime |
 | **Sottotitoli** | Dimensione, colore e sfondo a scelta, ricordati sul PC |
 | **Lingue** | Si parte in italiano; con un altro audio si accendono i sottotitoli italiani |
 | **Ripresa** | Il punto raggiunto viene salvato sul server ogni 10 secondi |
@@ -82,6 +84,20 @@ Servono Windows e [Rust](https://rustup.rs).
    ```
 
 Lo zip da pubblicare si crea con `powershell -ExecutionPolicy Bypass -File pacchetto.ps1`, che lo mette in `target\pacchetto`.
+
+## Anteprime sulla barra
+
+Le immagini le crea Jellyfin, non l'app. Si attivano sul server, nelle impostazioni della libreria dei film, con l'estrazione delle immagini trickplay; poi vanno generate dalle attività pianificate. Con molti film può volerci parecchio.
+
+## Tasti della libreria
+
+| Tasto | Azione |
+|:---|:---|
+| <kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd> | Si spostano tra banner, filtri, righe e barra in alto; nella scheda di un film scelgono il pulsante e scorrono |
+| <kbd>Invio</kbd> | Apre ciò che è scelto; nella scheda fa partire il film |
+| <kbd>Ctrl</kbd> <kbd>F</kbd> | Ricerca, anche da una scheda |
+| <kbd>Esc</kbd> | Indietro; nella libreria toglie ricerca o filtro |
+| Tasto indietro del mouse | Indietro, da schede e profili |
 
 ## Tasti del player
 
