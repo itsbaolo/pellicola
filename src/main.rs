@@ -851,6 +851,8 @@ fn main() -> Result<(), slint::PlatformError> {
         bar.set_picture("".into());
         bar.set_decoder("".into());
         bar.set_dropped(0);
+        bar.set_audio_delay(0.0);
+        bar.set_subtitle_delay(0.0);
         // capitoli e tracce del film di prima
         show_change(&ui, player::Change::Chapters(Vec::new()));
         show_change(&ui, player::Change::Tracks { audio: Default::default(), subtitles: Default::default() });
