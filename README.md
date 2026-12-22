@@ -17,7 +17,7 @@
 |:---|:---|
 | **Home** | Film da riprendere, Top 10 dei più votati, consigliati, aggiunti di recente, ultime uscite e non ancora visti; i generi sono in un menu in alto |
 | **Ricerca** | Per titolo, genere, attore o sceneggiatore, anche senza accenti |
-| **Schede** | Voti, trama, trailer, dati tecnici, cast e film simili; se il film ha più versioni si sceglie quale guardare |
+| **Schede** | Pagina nel colore della locandina, con voti, trama, trailer, dati tecnici, cast e film simili; se il film ha più versioni si sceglie quale guardare |
 | **Persone** | Foto, biografia e gli altri film presenti sul server |
 | **Collezioni** | Quelle del server, riconosciute da sole: riga nella home, pagina con i film in ordine di uscita e "Fa parte di" nelle schede |
 | **Menu** | Tasto destro su una locandina: riprendi, segna come visto, rimuovi da "Continua a guardare" |
