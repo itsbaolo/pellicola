@@ -1077,6 +1077,8 @@ component Home inherits Rectangle {
     in property <[int]> filter-rows;
     in property <int> hero-index;
     in property <image> hero-image;
+    // titolo disegnato; vuoto se manca o non si leggerebbe
+    in property <image> hero-logo;
     in property <string> hero-text;
     // quanto è scorsa la pagina e quanto è alta la parte visibile
     in property <length> scroll-y;
@@ -1198,7 +1200,7 @@ component Home inherits Rectangle {
         visible: root.movies.length > 0;
         // senza sfondo del film si usa la locandina
         Image { source: root.hero-image.width > 0 ? root.hero-image : root.hero.poster; width: 100%; height: 100%; image-fit: cover; }
-        Rectangle { background: @linear-gradient(180deg, #0e0f13c0 0%, transparent 25%, transparent 40%, Theme.bg 100%); }
+        Rectangle { background: @linear-gradient(180deg, #0e0f13c0 0%, transparent 25%, transparent 38%, #0e0f1380 62%, Theme.bg 100%); }
         VerticalLayout {
             x: 0;
             y: 0;
@@ -1208,7 +1210,21 @@ component Home inherits Rectangle {
             padding-bottom: 44px;
             spacing: 12px;
             Text { text: root.hero.position > 0 ? "CONTINUA A GUARDARE" : "IN EVIDENZA"; color: Theme.accent; font-size: 13px; font-weight: 700; letter-spacing: 2px; horizontal-alignment: center; }
-            Text { text: root.hero.title; color: white; font-size: 60px; font-weight: 800; horizontal-alignment: center; overflow: elide; }
+            if root.hero-logo.width == 0: Text { text: root.hero.title; color: white; font-size: 60px; font-weight: 800; horizontal-alignment: center; overflow: elide; }
+            if root.hero-logo.width > 0: HorizontalLayout {
+                alignment: center;
+                padding-top: 6px;
+                padding-bottom: 6px;
+                Image {
+                    // stessa superficie per tutti: i loghi vanno da quasi quadrati a una riga sola
+                    property <float> ratio: root.hero-logo.width / root.hero-logo.height;
+                    source: root.hero-logo;
+                    width: min(560px, root.width - 64px, 150px * self.ratio, sqrt(56000 * self.ratio) * 1px);
+                    height: self.width / self.ratio;
+                    accessible-role: image;
+                    accessible-label: root.hero.title;
+                }
+            }
             Text {
                 text: root.hero.year + "  ·  " + floor(root.hero.duration / 3600) + " h " + floor(mod(root.hero.duration, 3600) / 60) + " min";
                 color: #ffffffb0;
@@ -1427,6 +1443,7 @@ export component AppWindow inherits Window {
     in property <[int]> main-rows;
     in property <int> hero-index: -1;
     in property <image> hero-image;
+    in property <image> hero-logo;
     in property <string> hero-text;
     in-out property <string> search;
     callback search-changed();
@@ -1697,6 +1714,7 @@ export component AppWindow inherits Window {
                 filter-rows: root.filter-rows;
                 hero-index: root.hero-index;
                 hero-image: root.hero-image;
+                hero-logo: root.hero-logo;
                 hero-text: root.hero-text;
                 scroll-y: -sv.content-y;
                 sel: root.home-sel;

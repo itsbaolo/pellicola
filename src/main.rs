@@ -10,7 +10,7 @@ mod video;
 use jellyfin::TICKS_PER_SEC;
 use player::End;
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event};
-use slint::{Model, ModelRc, Rgb8Pixel, SharedPixelBuffer, SharedString, VecModel};
+use slint::{Model, ModelRc, Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -102,6 +102,12 @@ fn start_posters(ui: &AppWindow) {
 /// JPEG -> pixel pronti per Slint; l'Image vera si crea nel thread dell'interfaccia.
 fn decode(bytes: &[u8]) -> Option<SharedPixelBuffer<Rgb8Pixel>> {
     let img = image::load_from_memory(bytes).ok()?.to_rgb8();
+    Some(SharedPixelBuffer::clone_from_slice(img.as_raw(), img.width(), img.height()))
+}
+
+/// Logo di un film, se sul banner si legge (`posters::logo`).
+fn decode_logo(bytes: &[u8]) -> Option<SharedPixelBuffer<Rgba8Pixel>> {
+    let img = posters::logo(image::load_from_memory(bytes).ok()?.to_rgba8())?;
     Some(SharedPixelBuffer::clone_from_slice(img.as_raw(), img.width(), img.height()))
 }
 
@@ -330,6 +336,7 @@ fn load_movies(ui: &AppWindow) {
                     // film diverso: via lo sfondo del precedente
                     if ui.get_movies().row_data(ui.get_hero_index() as usize).is_some_and(|m| m.id != movies[i].id) {
                         ui.set_hero_image(Default::default());
+                        ui.set_hero_logo(Default::default());
                     }
                     ui.set_hero_index(i as i32);
                     ui.set_hero_text(items[i].overview.clone().unwrap_or_default().into());
@@ -352,10 +359,18 @@ fn load_movies(ui: &AppWindow) {
                 }
             }
         });
-        if let Some(id) = hero
-            && let Some(buf) = jellyfin::image(&s, &dev, &id, "Backdrop", 1280).ok().and_then(|b| decode(&b))
-        {
-            let _ = weak.upgrade_in_event_loop(move |ui| ui.set_hero_image(slint::Image::from_rgb8(buf)));
+        if let Some(id) = hero {
+            let logo = jellyfin::image(&s, &dev, &id, "Logo", 700).ok().and_then(|b| decode_logo(&b));
+            let backdrop = jellyfin::image(&s, &dev, &id, "Backdrop", 1280).ok().and_then(|b| decode(&b));
+            // insieme, così il banner cambia una volta sola
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                if let Some(buf) = logo {
+                    ui.set_hero_logo(slint::Image::from_rgba8(buf));
+                }
+                if let Some(buf) = backdrop {
+                    ui.set_hero_image(slint::Image::from_rgb8(buf));
+                }
+            });
         }
     });
 }

@@ -375,9 +375,10 @@ pub fn collection_movies(s: &Session, device_id: &str, id: &str) -> Result<Vec<I
     Ok(r.items)
 }
 
-/// Immagine JPEG ridotta lato server: `kind` è Primary (locandina) o Backdrop (sfondo).
+/// Immagine ridotta lato server: `kind` è Primary (locandina), Backdrop (sfondo) o Logo (titolo, trasparente).
 pub fn image(s: &Session, device_id: &str, id: &str, kind: &str, max_width: u32) -> Result<Vec<u8>, String> {
-    let path = format!("/Items/{id}/Images/{kind}?maxWidth={max_width}&quality=85&format=Jpg");
+    let format = if kind == "Logo" { "Png" } else { "Jpg" };
+    let path = format!("/Items/{id}/Images/{kind}?maxWidth={max_width}&quality=85&format={format}");
     let bytes = get(s, device_id, &path)?.bytes().map_err(|e| e.to_string())?;
     Ok(bytes.to_vec())
 }

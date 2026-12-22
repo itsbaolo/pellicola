@@ -77,6 +77,23 @@ pub fn tint(rgb: &[u8]) -> Option<(f32, f32)> {
     Some((hue, saturation.clamp(0.35, 0.85)))
 }
 
+/// Logo di un titolo senza i bordi vuoti. `None` se sul banner scuro non si leggerebbe, o se è un disegno
+/// più alto che largo (di solito senza il titolo): lì resta il titolo scritto.
+pub fn logo(img: image::RgbaImage) -> Option<image::RgbaImage> {
+    let (mut left, mut top, mut right, mut bottom) = (u32::MAX, u32::MAX, 0, 0);
+    let (mut full, mut bright) = (0u32, 0u32);
+    for (x, y, p) in img.enumerate_pixels().filter(|(_, _, p)| p[3] > 127) {
+        (left, top, right, bottom) = (left.min(x), top.min(y), right.max(x), bottom.max(y));
+        full += 1;
+        bright += (p[0].max(p[1]).max(p[2]) >= 110) as u32;
+    }
+    // metà basta: molti loghi hanno ombre e contorni neri
+    if full == 0 || bright * 2 < full || bottom - top > right - left {
+        return None;
+    }
+    Some(image::imageops::crop_imm(&img, left, top, right - left + 1, bottom - top + 1).to_image())
+}
+
 /// Scrive a parte e poi rinomina: una chiusura a metà non lascia file troncati.
 pub fn save(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(dir) = file.parent() {
@@ -111,6 +128,23 @@ mod tests {
         assert!(!(20.0..=340.0).contains(&hue), "{hue}");
         assert_eq!(tint(&image(&[([120, 122, 125], 99), ([250, 0, 0], 1)])), None);
         assert_eq!(tint(&[]), None);
+    }
+
+    #[test]
+    fn logo_leggibile() {
+        // riquadro colorato dentro un'immagine trasparente di 40x20
+        let image = |w: u32, h: u32, color: [u8; 3]| {
+            image::RgbaImage::from_fn(40, 20, |x, y| {
+                let inside = (5..5 + w).contains(&x) && (2..2 + h).contains(&y);
+                image::Rgba([color[0], color[1], color[2], if inside { 255 } else { 0 }])
+            })
+        };
+        assert_eq!(logo(image(30, 10, [255, 255, 255])).map(|i| i.dimensions()), Some((30, 10)));
+        // il rosso scuro si legge, il grigio scuro no
+        assert!(logo(image(30, 10, [150, 20, 20])).is_some());
+        assert!(logo(image(30, 10, [70, 75, 80])).is_none());
+        assert!(logo(image(5, 15, [255, 255, 255])).is_none());
+        assert!(logo(image(0, 0, [255, 255, 255])).is_none());
     }
 
     #[test]
