@@ -336,14 +336,6 @@ pub fn wikipedia(p: &PersonDetails) -> String {
     url.map(|u| u.to_string()).unwrap_or_default()
 }
 
-/// Aggiunge `i` al gruppo `key`, creandolo se manca (l'ordine dei gruppi è quello di arrivo).
-fn group<K: PartialEq>(groups: &mut Vec<(K, Vec<usize>)>, key: K, i: usize) {
-    match groups.iter_mut().find(|(k, _)| *k == key) {
-        Some((_, v)) => v.push(i),
-        None => groups.push((key, vec![i])),
-    }
-}
-
 /// Collezione del server, con gli indici dei suoi film dentro l'elenco della libreria.
 pub struct Collection {
     pub info: Item,
@@ -361,16 +353,10 @@ pub fn collection(mut info: Item, films: &[Item], library: &[Item]) -> Option<Co
 
 /// Righe della home come (titolo, indici dentro `items`), nell'ordine:
 /// Continua a guardare, Consigliati (i più votati tra i non visti), Aggiunti di recente, Ultime uscite,
-/// Non ancora visti, un decennio per riga (almeno 5 film, dal più recente), fino a 5 attori (vedi sotto).
-/// Righe vuote omesse. I generi stanno nel menu in alto (`genres`).
+/// Non ancora visti. Righe vuote omesse. I generi stanno nel menu in alto (`genres`).
 pub fn home_rows(items: &[Item]) -> Vec<(String, Vec<usize>)> {
     let all = 0..items.len();
     let started = |i: usize| items[i].user_data.as_ref().is_some_and(|u| u.playback_position_ticks > 0);
-    let year = |i: usize| items[i].production_year.unwrap_or(0);
-    let by_year = |mut v: Vec<usize>| {
-        v.sort_by_key(|&i| std::cmp::Reverse(year(i)));
-        v
-    };
     let newest = |key: &dyn Fn(&Item) -> Option<String>| {
         let mut v: Vec<usize> = all.clone().filter(|&i| key(&items[i]).is_some()).collect();
         v.sort_by(|&a, &b| key(&items[b]).cmp(&key(&items[a])));
@@ -397,61 +383,19 @@ pub fn home_rows(items: &[Item]) -> Vec<(String, Vec<usize>)> {
         ("Non ancora visti".to_string(), unwatched),
     ];
 
-    let mut decades = Vec::new();
-    for i in all.clone().filter(|&i| year(i) > 0) {
-        group(&mut decades, year(i) / 10 * 10, i);
-    }
-    decades.retain(|(_, v)| v.len() >= 5);
-    decades.sort_by_key(|(d, _)| std::cmp::Reverse(*d));
-    rows.extend(decades.into_iter().map(|(d, v)| {
-        let name = if d < 2000 { format!("Anni {}", d % 100) } else { format!("Anni {d}") };
-        (name, by_year(v))
-    }));
-
-    // Attori: solo i primi 10 del cast di ogni film; prima chi ha più film, a pari merito chi ha
-    // ruoli più importanti (somma delle posizioni nel cast più bassa).
-    let mut actors: Vec<((String, String), Vec<usize>)> = Vec::new();
-    let mut rank: Vec<usize> = Vec::new();
-    for (i, it) in items.iter().enumerate() {
-        for (pos, p) in it.people.iter().filter(|p| p.kind == "Actor").take(10).enumerate() {
-            let key = (p.id.clone(), p.name.clone());
-            match actors.iter().position(|(k, _)| *k == key) {
-                Some(a) => {
-                    actors[a].1.push(i);
-                    rank[a] += pos;
-                }
-                None => {
-                    actors.push((key, vec![i]));
-                    rank.push(pos);
-                }
-            }
-        }
-    }
-    let mut order: Vec<usize> = (0..actors.len()).collect();
-    order.sort_by_key(|&a| (std::cmp::Reverse(actors[a].1.len()), rank[a]));
-    let min = if order.iter().filter(|&&a| actors[a].1.len() >= 3).count() >= 3 { 3 } else { 2 };
-    rows.extend(
-        order
-            .into_iter()
-            .filter(|&a| actors[a].1.len() >= min)
-            .take(5)
-            .map(|a| (format!("Con {}", actors[a].0.1), by_year(actors[a].1.clone()))),
-    );
-
     rows.retain(|(_, v)| !v.is_empty());
     rows
 }
 
 /// Tutti i generi in ordine alfabetico, ognuno con gli indici dei suoi film dentro `items`.
 pub fn genres(items: &[Item]) -> Vec<(String, Vec<usize>)> {
-    let mut genres = Vec::new();
+    let mut genres = std::collections::BTreeMap::<&str, Vec<usize>>::new();
     for (i, it) in items.iter().enumerate() {
         for g in &it.genres {
-            group(&mut genres, g.clone(), i);
+            genres.entry(g).or_default().push(i);
         }
     }
-    genres.sort_by(|a, b| a.0.cmp(&b.0));
-    genres
+    genres.into_iter().map(|(g, films)| (g.to_string(), films)).collect()
 }
 
 #[cfg(test)]
@@ -479,7 +423,7 @@ mod tests {
         let rows = home_rows(&items);
         let titles: Vec<&str> = rows.iter().map(|(t, _)| t.as_str()).collect();
         // Nessun voto: niente Consigliati. I generi non sono righe della home.
-        assert_eq!(titles, ["Continua a guardare", "Aggiunti di recente", "Ultime uscite", "Non ancora visti", "Anni 2000"]);
+        assert_eq!(titles, ["Continua a guardare", "Aggiunti di recente", "Ultime uscite", "Non ancora visti"]);
         assert_eq!(rows[0].1, [1]);
         assert_eq!(rows[1].1, [0, 1, 2, 3, 4, 5]);
         // senza PremiereDate vale l'anno: dal più recente
@@ -525,39 +469,22 @@ mod tests {
     }
 
     #[test]
-    fn righe_consigliati_visti_decenni_attori() {
-        let actor = |id: &str| format!(r#"{{"Id":"{id}","Name":"Attore {id}","Type":"Actor"}}"#);
+    fn righe_consigliati_e_non_visti() {
+        // il film 2 è già visto
         let items: Vec<Item> = (0..6)
             .map(|i| {
-                // A in tutti, B nei primi 3, C solo nel primo; il film 2 è già visto
-                let mut cast = vec![actor("A")];
-                if i < 3 {
-                    cast.push(actor("B"));
-                }
-                if i == 0 {
-                    cast.push(actor("C"));
-                }
                 film(&format!(
-                    r#"{{"Id":"{i}","Name":"F{i}","ProductionYear":{},"CommunityRating":{},
-                        "UserData":{{"Played":{}}},"People":[{}]}}"#,
-                    1990 + i,
+                    r#"{{"Id":"{i}","Name":"F{i}","CommunityRating":{},"UserData":{{"Played":{}}}}}"#,
                     5 + i,
-                    i == 2,
-                    cast.join(",")
+                    i == 2
                 ))
             })
             .collect();
         let rows = home_rows(&items);
-        let row = |t: &str| rows.iter().find(|(title, _)| title == t).map(|(_, v)| v.clone());
         // più votati prima, il film visto escluso
-        assert_eq!(row("Consigliati").unwrap(), [5, 4, 3, 1, 0]);
-        assert_eq!(row("Non ancora visti").unwrap(), [0, 1, 3, 4, 5]);
-        // 1990-1995: sei film negli anni 90, dal più recente
-        assert_eq!(row("Anni 90").unwrap(), [5, 4, 3, 2, 1, 0]);
-        // meno di 3 attori con 3 film: la soglia scende a 2; C ha un solo film
-        assert_eq!(row("Con Attore A").unwrap(), [5, 4, 3, 2, 1, 0]);
-        assert_eq!(row("Con Attore B").unwrap(), [2, 1, 0]);
-        assert_eq!(row("Con Attore C"), None);
+        assert_eq!(rows[0], ("Consigliati".to_string(), vec![5, 4, 3, 1, 0]));
+        assert_eq!(rows[1], ("Non ancora visti".to_string(), vec![0, 1, 3, 4, 5]));
+        assert_eq!(rows.len(), 2);
     }
 
     #[test]
