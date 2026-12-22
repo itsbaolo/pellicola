@@ -52,9 +52,18 @@ flowchart LR
 | [reqwest](https://github.com/seanmonstar/reqwest) | Le richieste al server, fuori dal thread della finestra |
 | [keyring](https://github.com/open-source-cooperative/keyring-rs) | La sessione nel Gestore credenziali di Windows: si salva il token, mai la password |
 
-## Provarla
+## Scaricarla
 
-Servono Windows, [Rust](https://rustup.rs) e un server Jellyfin raggiungibile.
+Servono Windows a 64 bit, i driver della scheda video installati e un server Jellyfin raggiungibile.
+
+1. Scarica lo zip dall'[ultima versione](https://github.com/itsbaolo/pellicola/releases/latest) ed estrailo in una cartella: `pellicola.exe` e `libmpv-2.dll` devono restare insieme.
+2. Avvia `pellicola.exe` e inserisci indirizzo del server, utente e password.
+
+Il programma non ha una firma digitale, quindi al primo avvio Windows può mostrare "PC protetto da Windows": **Ulteriori informazioni**, poi **Esegui comunque**.
+
+## Compilarla
+
+Servono Windows e [Rust](https://rustup.rs).
 
 1. Compila il programma:
 
@@ -64,11 +73,13 @@ Servono Windows, [Rust](https://rustup.rs) e un server Jellyfin raggiungibile.
 
 2. Copia `libmpv-2.dll` in `target\release`, accanto a `pellicola.exe`. Si trova nei pacchetti `mpv-dev-x86_64` di [mpv-winbuild-cmake](https://github.com/shinchiro/mpv-winbuild-cmake/releases). Senza, l'app si apre ma non riproduce i film.
 
-3. Avviala e inserisci indirizzo del server, utente e password:
+3. Avviala:
 
    ```powershell
    .\target\release\pellicola.exe
    ```
+
+Lo zip da pubblicare si crea con `powershell -ExecutionPolicy Bypass -File pacchetto.ps1`, che lo mette in `target\pacchetto`.
 
 ## Tasti del player
 
@@ -101,7 +112,7 @@ I test si lanciano con `cargo test`.
 
 ## Stato del progetto
 
-In sviluppo. Per ora solo film e solo Windows; le serie TV non ci sono ancora e non c'è un installer.
+In sviluppo. Per ora solo film e solo Windows; le serie TV non ci sono ancora. Si scarica come zip, senza installer.
 
 ## Licenza
 
