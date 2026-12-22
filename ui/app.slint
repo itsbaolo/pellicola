@@ -987,6 +987,8 @@ component Home inherits Rectangle {
     // quanto è scorsa la pagina e quanto è alta la parte visibile
     in property <length> scroll-y;
     in property <length> view-h;
+    // altezza della barra in alto, che copre l'inizio della parte visibile
+    in property <length> header;
     callback open(string);
     callback open-collection(string);
     callback play(string, float);
@@ -995,7 +997,9 @@ component Home inherits Rectangle {
     // riga scelta nei filtri (-1: tutte le righe); dopo le righe vengono i generi
     in property <int> sel: -1;
     property <Row> chosen: root.sel < root.rows.length ? root.rows[root.sel] : root.genres[root.sel - root.rows.length];
-    out property <length> hero-h: 580px;
+    out property <length> hero-h: 656px;
+    // scorrimento che porta i filtri subito sotto la barra
+    out property <length> pin: root.hero-h - root.header;
     property <length> bar-h: 80px;
     property <length> top: root.hero-h + root.bar-h;
     // riga di 322px più 58px di stacco
@@ -1007,7 +1011,7 @@ component Home inherits Rectangle {
     property <int> count: root.sel < 0 ? 0 : root.chosen.all.length;
     // con pochi film resta comunque lo spazio per portare i risultati in cima
     out property <length> h: root.sel < 0 ? root.top + root.rows.length * root.row-h + 30px
-        : max(root.hero-h + root.view-h, root.top + 44px + ceil(root.count / root.cols) * (root.ch + root.gap) + 30px);
+        : max(root.pin + root.view-h, root.top + 44px + ceil(root.count / root.cols) * (root.ch + root.gap) + 30px);
     property <Movie> hero: root.movies[root.hero-index];
     height: root.h;
 
@@ -1064,9 +1068,9 @@ component Home inherits Rectangle {
             if root.scroll-y < root.hero-h / 2 {
                 root.go(-2, 0);
             } else if root.sel < 0 {
-                root.go(clamp(ceil((root.scroll-y - root.top) / root.row-h), 0, root.rows.length - 1), 0);
+                root.go(clamp(ceil((root.scroll-y + root.header - root.top) / root.row-h), 0, root.rows.length - 1), 0);
             } else {
-                root.go(0, max(0, ceil((root.scroll-y - root.top - 44px) / (root.ch + root.gap))) * root.cols);
+                root.go(0, max(0, ceil((root.scroll-y + root.header - root.top - 44px) / (root.ch + root.gap))) * root.cols);
             }
             return true;
         }
@@ -1100,7 +1104,7 @@ component Home inherits Rectangle {
         visible: root.movies.length > 0;
         // senza sfondo del film si usa la locandina
         Image { source: root.hero-image.width > 0 ? root.hero-image : root.hero.poster; width: 100%; height: 100%; image-fit: cover; }
-        Rectangle { background: @linear-gradient(180deg, #0e0f1380 0%, transparent 25%, transparent 40%, Theme.bg 100%); }
+        Rectangle { background: @linear-gradient(180deg, #0e0f13c0 0%, transparent 25%, transparent 40%, Theme.bg 100%); }
         VerticalLayout {
             x: 0;
             y: 0;
@@ -1197,6 +1201,106 @@ component Home inherits Rectangle {
     }
 }
 
+// Voce della barra in alto.
+component NavLink inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    // scelta con la tastiera
+    in property <bool> focused;
+    // apre un pannello: ha la freccia, verso l'alto se è aperto
+    in property <bool> menu;
+    in property <bool> open;
+    callback clicked();
+    width: label.preferred-width + (root.menu ? 48px : 28px);
+    height: 40px;
+    border-radius: 8px;
+    background: root.open ? #ffffff2e : ta.has-hover ? #ffffff17 : transparent;
+    border-width: root.focused ? 3px : 0px;
+    border-color: white;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    label := Text { x: 14px; text: root.text; color: root.selected ? Theme.accent : Theme.text; font-weight: 600; }
+    // disegnata: nel carattere dell'app il simbolo non c'è
+    if root.menu: Path {
+        x: parent.width - 24px;
+        width: 10px;
+        height: 5px;
+        stroke: label.color;
+        stroke-width: 2px;
+        commands: root.open ? "M 0 5 L 5 0 L 10 5" : "M 0 0 L 5 5 L 10 0";
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// Campo di ricerca della barra in alto, con la lente: quello di Slint non si legge sopra il banner.
+component SearchBox inherits Rectangle {
+    in-out property <string> text <=> input.text;
+    out property <bool> has-focus: input.has-focus;
+    callback edited();
+    callback key-pressed(KeyEvent) -> EventResult;
+    public function select-all() { input.select-all(); }
+    forward-focus: input;
+
+    height: 40px;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.accent : transparent;
+    background: #1a1c23e0;
+    TouchArea { mouse-cursor: MouseCursor.text; clicked => { input.focus(); } }
+    Text { x: 14px; text: "\u{e721}"; font-family: "Segoe Fluent Icons"; font-size: 15px; color: Theme.muted; }
+    field := Rectangle {
+        x: 42px;
+        width: parent.width - 42px - (root.text != "" ? 38px : 12px);
+        height: 100%;
+        clip: true;
+        if root.text == "" && input.preedit-text == "": Text {
+            x: 0;
+            width: parent.width;
+            height: 100%;
+            text: "Cerca un film o una persona";
+            color: Theme.muted;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        input := TextInput {
+            // scorre quando il testo è più lungo del campo
+            property <length> shift;
+            x: min(0px, max(field.width - self.width - 2px, self.shift));
+            width: max(field.width - 2px, self.preferred-width);
+            height: 100%;
+            vertical-alignment: center;
+            color: Theme.text;
+            selection-background-color: Theme.accent;
+            selection-foreground-color: Theme.on-accent;
+            accessible-label: "Cerca un film o una persona";
+            cursor-position-changed(at) => {
+                if at.x + self.shift < 0px {
+                    self.shift = -at.x;
+                } else if at.x + self.shift > field.width - 2px {
+                    self.shift = field.width - 2px - at.x;
+                }
+            }
+            edited => { root.edited(); }
+            key-pressed(e) => { root.key-pressed(e) }
+        }
+    }
+    if root.text != "": Rectangle {
+        x: parent.width - 38px;
+        width: 38px;
+        accessible-role: button;
+        accessible-label: "Cancella la ricerca";
+        accessible-action-default => { self.clear(); }
+        function clear() {
+            root.text = "";
+            root.edited();
+            input.focus();
+        }
+        Text { text: "\u{e711}"; font-family: "Segoe Fluent Icons"; font-size: 12px; color: clear-ta.has-hover ? Theme.text : Theme.muted; }
+        clear-ta := TouchArea { mouse-cursor: pointer; clicked => { parent.clear(); } }
+    }
+}
+
 export component AppWindow inherits Window {
     title: "Pellicola";
     icon: @image-url("icona.svg");
@@ -1238,19 +1342,32 @@ export component AppWindow inherits Window {
     // versione scelta del film in `detail`
     in-out property <int> detail-version;
     function choose-row(i: int) {
+        root.genres-open = false;
         root.home-sel = i;
         // se la pagina è scorsa, si riparte dall'inizio dei risultati lasciando il banner sopra
-        if -sv.content-y > home.hero-h { sv.content-y = -home.hero-h; }
+        if -sv.content-y > home.pin { sv.content-y = -home.pin; }
     }
 
-    // Dal menu "Generi": chiude la ricerca e porta i film del genere in cima.
+    // Barra in alto, sopra la pagina; con i generi aperti si allunga.
+    property <length> header-h: 76px;
+    property <bool> genres-open;
+    property <int> genre-cursor;
+    property <int> genre-cols: max(1, floor((root.width - 64px) / 160px));
+    function toggle-genres() {
+        root.genres-open = !root.genres-open;
+        root.genre-cursor = 0;
+        keys.focus();
+    }
+
+    // Dai generi: chiude la ricerca e porta i film del genere in cima.
     function choose-genre(i: int) {
+        root.genres-open = false;
         if root.search != "" {
             root.search = "";
             root.search-changed();
         }
         root.home-sel = root.rows.length + i;
-        sv.content-y = -home.hero-h;
+        sv.content-y = -home.pin;
     }
 
     // Pulsante Indietro, Esc e tasto indietro del mouse. Nel player non fa nulla.
@@ -1269,25 +1386,30 @@ export component AppWindow inherits Window {
     function find() {
         root.detail-open = false;
         root.person-open = false;
+        root.genres-open = false;
         root.bar = -1;
         search-box.focus();
         search-box.select-all();
     }
 
-    // Barra in alto, scelta con la tastiera: 0 "Generi", 1 account, -1 altrove.
+    // Barra in alto, scelta con la tastiera: 0 "Home", 1 "Generi", 2 account, -1 altrove. La ricerca sta tra 1 e 2.
     property <int> bar: -1;
 
-    // Porta in vista una parte della pagina (con altezza 0: la mette in cima).
+    // Porta in vista una parte della pagina, senza lasciarla sotto la barra (con altezza 0: la mette in cima).
     function reveal(y: length, h: length) {
-        if y < -sv.content-y {
-            sv.content-y = -y;
+        if y - root.header-h < -sv.content-y {
+            sv.content-y = min(0px, root.header-h - y);
         } else if y + h > sv.visible-height - sv.content-y {
             sv.content-y = max(sv.visible-height - y - h, sv.visible-height - sv.content-height);
         }
     }
 
-    // Esc nella libreria: toglie la ricerca, poi il filtro.
+    // Esc nella libreria: chiude i generi, poi toglie la ricerca, poi il filtro.
     function step-back() {
+        if root.genres-open {
+            root.genres-open = false;
+            return;
+        }
         if root.search != "" {
             root.search = "";
             root.search-changed();
@@ -1302,10 +1424,33 @@ export component AppWindow inherits Window {
     // Tasti della libreria, fuori dal campo di ricerca. Falso se il tasto non serve.
     function library-key(k: string) -> bool {
         if k == Key.Escape { root.step-back(); return true; }
+        if root.genres-open {
+            if k == Key.Return {
+                if Keys.on {
+                    root.choose-genre(root.genre-cursor);
+                    root.bar = -1;
+                    home.enter-results();
+                }
+                return true;
+            }
+            if k != Key.LeftArrow && k != Key.RightArrow && k != Key.UpArrow && k != Key.DownArrow { return false; }
+            if !Keys.on { Keys.on = true; return true; }
+            if k == Key.UpArrow && root.genre-cursor < root.genre-cols {
+                root.genres-open = false;
+                root.bar = 1;
+                return true;
+            }
+            let step = k == Key.LeftArrow ? -1 : k == Key.RightArrow ? 1 : k == Key.UpArrow ? -root.genre-cols : root.genre-cols;
+            root.genre-cursor = clamp(root.genre-cursor + step, 0, root.genres.length - 1);
+            return true;
+        }
         if root.bar >= 0 && Keys.on {
-            if k == Key.Return { if root.bar == 0 { genre-menu.show(); } else { user-menu.show(); } return true; }
-            if k == Key.RightArrow { root.bar = 1; return true; }
-            if k == Key.LeftArrow { if root.bar == 1 { root.bar = 0; } else { root.find(); } return true; }
+            if k == Key.Return {
+                if root.bar == 0 { root.go-home(); } else if root.bar == 1 { root.toggle-genres(); } else { user-menu.show(); }
+                return true;
+            }
+            if k == Key.RightArrow { if root.bar == 0 { root.bar = 1; } else if root.bar == 1 { root.find(); } return true; }
+            if k == Key.LeftArrow { if root.bar == 2 { root.find(); } else { root.bar = 0; } return true; }
             if k == Key.DownArrow { root.bar = -1; }
             return true;
         }
@@ -1321,6 +1466,7 @@ export component AppWindow inherits Window {
 
     // Clic su "Pellicola": home con tutte le righe, dall'inizio.
     function go-home() {
+        root.genres-open = false;
         root.detail-open = false;
         root.person-open = false;
         root.home-sel = -1;
@@ -1421,7 +1567,10 @@ export component AppWindow inherits Window {
         property <bool> shown: root.logged-in && !root.playing && !root.detail-open && !root.person-open;
         visible: self.shown;
         // chiusa una scheda o un film i tasti tornano qui (con Ctrl+F vanno alla ricerca)
-        changed shown => { if self.shown && !search-box.has-focus { keys.focus(); } }
+        changed shown => {
+            root.genres-open = false;
+            if self.shown && !search-box.has-focus { keys.focus(); }
+        }
         // sta sotto a tutto: riceve solo i clic che non toccano nulla
         keys := FocusScope {
             key-pressed(e) => {
@@ -1430,12 +1579,84 @@ export component AppWindow inherits Window {
                 reject
             }
         }
-        VerticalLayout {
+        // La pagina sta sotto la barra, che in cima è trasparente.
+        sv := ScrollView {
+            width: 100%;
+            height: 100%;
+            content-height: (root.search != "" ? lib.y + lib.preferred-height : home.h) + 40px;
+            home := Home {
+                visible: root.search == "";
+                // senza posizione Slint la centra, e resta una striscia vuota sopra il banner
+                x: 0;
+                y: 0;
+                width: sv.visible-width;
+                view-h: sv.visible-height;
+                header: root.header-h;
+                movies: root.movies;
+                collections: root.collections;
+                rows: root.rows;
+                genres: root.genres;
+                filter-rows: root.filter-rows;
+                hero-index: root.hero-index;
+                hero-image: root.hero-image;
+                hero-text: root.hero-text;
+                scroll-y: -sv.content-y;
+                sel: root.home-sel;
+                keys-here: root.bar < 0;
+                leave-up => { root.bar = 1; }
+                reveal(y, h) => { root.reveal(y, h); }
+                open(id) => { root.open-detail(id); }
+                open-collection(id) => { root.open-collection(id); }
+                play(id, start) => { root.play(id, start); }
+                choose(i) => { root.choose-row(i); }
+            }
+            lib := VerticalLayout {
+                visible: root.search != "";
+                x: 32px;
+                y: root.header-h + 8px;
+                // senza altezza si allunga fino in fondo e allarga gli spazi
+                height: self.preferred-height;
+                width: sv.visible-width - 64px;
+                spacing: 16px;
+                // Durante la ricerca: prima le persone, poi i film.
+                if root.people.length > 0: SectionTitle { text: "Persone"; }
+                if root.people.length > 0: PersonGrid {
+                    people: root.people;
+                    clicked(id) => { root.open-person(id); }
+                }
+                if root.people.length > 0 && root.shown.length > 0: SectionTitle { text: "Film"; }
+                results := MovieGrid {
+                    // senza ricerca la griglia è nascosta: niente card, niente locandine da scaricare
+                    movies: root.search != "" ? root.shown : [];
+                    clicked(id) => { root.open-detail(id); }
+                }
+            }
+        }
+        // Con i generi aperti un clic fuori, o la rotella, li chiude.
+        if root.genres-open: TouchArea {
+            clicked => { root.genres-open = false; }
+            scroll-event => { root.genres-open = false; reject }
+        }
+        header := Rectangle {
+            property <bool> solid: root.genres-open || root.search != "" || -sv.content-y > 40px;
+            x: 0;
+            y: 0;
+            width: 100%;
+            height: root.header-h + panel.height;
+            background: self.solid ? #0e0f13 : #0e0f1300;
+            animate background { duration: 200ms; }
+            // da scura copre le locandine: i clic non devono raggiungerle
+            if header.solid: TouchArea { }
+
             HorizontalLayout {
+                x: 0;
+                y: 0;
+                width: 100%;
+                height: root.header-h;
                 padding: 18px;
                 padding-left: 32px;
                 padding-right: 32px;
-                spacing: 16px;
+                spacing: 4px;
                 Text {
                     text: "Pellicola";
                     color: home-ta.has-hover ? Theme.accent-hover : Theme.accent;
@@ -1450,11 +1671,56 @@ export component AppWindow inherits Window {
                         clicked => { root.go-home(); }
                     }
                 }
-                search-box := LineEdit {
-                    width: 300px;
-                    placeholder-text: "Cerca titolo, genere, regista, attore";
+                Rectangle { width: 10px; }
+                NavLink {
+                    text: "Home";
+                    selected: root.search == "" && root.home-sel < 0;
+                    focused: Keys.on && root.bar == 0;
+                    clicked => { root.go-home(); }
+                }
+                NavLink {
+                    text: "Generi";
+                    menu: true;
+                    open: root.genres-open;
+                    selected: root.search == "" && root.home-sel >= root.rows.length;
+                    focused: Keys.on && root.bar == 1;
+                    clicked => { root.toggle-genres(); }
+                }
+                // Scorrendo oltre il banner i filtri principali salgono qui; se la finestra è stretta,
+                // quelli che non ci stanno interi spariscono.
+                links := Rectangle {
+                    horizontal-stretch: 1;
+                    min-width: 0;
+                    if root.search == "" && -sv.content-y > home.pin: HorizontalLayout {
+                        x: 0;
+                        width: self.preferred-width;
+                        spacing: 4px;
+                        for k in root.main-rows: NavLink {
+                            visible: self.x + self.width <= links.width;
+                            text: root.rows[k].title;
+                            selected: root.home-sel == k;
+                            clicked => { root.choose-row(k); }
+                        }
+                    }
+                    if root.search != "" || -sv.content-y <= home.pin: Text {
+                        x: 14px;
+                        width: parent.width - 28px;
+                        height: 100%;
+                        // senza film lo stato si legge al centro della pagina
+                        text: root.search == "" ? (root.movies.length > 0 ? root.status : "")
+                            : root.shown.length == 0 ? "Nessun film trovato"
+                            : root.shown.length == 1 ? "1 film trovato"
+                            : root.shown.length + " film trovati";
+                        color: Theme.muted;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+                search-box := SearchBox {
+                    width: clamp(root.width * 0.24, 220px, 340px);
                     text <=> root.search;
                     edited => {
+                        root.genres-open = false;
                         results.cursor = -1;
                         sv.content-y = 0;
                         root.search-changed();
@@ -1463,140 +1729,34 @@ export component AppWindow inherits Window {
                     key-pressed(e) => {
                         if e.text == Key.Escape { root.step-back(); return accept; }
                         if e.text == Key.DownArrow || (e.text == Key.Return && root.search != "") {
+                            root.genres-open = false;
                             keys.focus();
                             Keys.on = false;
                             root.library-key(Key.DownArrow);
                             return accept;
                         }
-                        if e.text == Key.RightArrow && root.search == "" {
+                        if (e.text == Key.LeftArrow || e.text == Key.RightArrow) && root.search == "" {
                             keys.focus();
                             Keys.on = true;
-                            root.bar = 0;
+                            root.bar = e.text == Key.LeftArrow ? 1 : 2;
                             return accept;
                         }
                         reject
                     }
                 }
-                genre-btn := Rectangle {
-                    property <bool> selected: root.search == "" && root.home-sel >= root.rows.length;
-                    width: genre-label.preferred-width + 50px;
-                    height: 40px;
-                    border-radius: 20px;
-                    background: self.selected ? Theme.accent : genre-ta.has-hover ? #ffffff2e : #ffffff17;
-                    border-width: Keys.on && root.bar == 0 ? 3px : 0px;
-                    border-color: white;
-                    accessible-role: button;
-                    accessible-label: "Generi";
-                    accessible-action-default => { genre-menu.show(); }
-                    genre-label := Text { x: 16px; text: "Generi"; color: genre-btn.selected ? Theme.on-accent : Theme.text; font-weight: 600; vertical-alignment: center; }
-                    // freccia disegnata: nel carattere dell'app il simbolo non c'è
-                    Path {
-                        x: parent.width - 26px;
-                        width: 10px;
-                        height: 5px;
-                        stroke: genre-label.color;
-                        stroke-width: 2px;
-                        commands: "M 0 0 L 5 5 L 10 0";
-                    }
-                    genre-ta := TouchArea { mouse-cursor: pointer; clicked => { genre-menu.show(); } }
-                    genre-menu := PopupWindow {
-                        x: 0;
-                        y: parent.height + 8px;
-                        width: 230px;
-                        // se la finestra è bassa la lista scorre
-                        height: min(root.genres.length * 40px + 12px, root.height - 90px);
-                        close-policy: close-on-click-outside;
-                        genre-box := Rectangle {
-                            background: Theme.surface;
-                            border-radius: 12px;
-                            border-width: 1px;
-                            border-color: #ffffff20;
-                            drop-shadow-blur: 18px;
-                            drop-shadow-color: #00000090;
-                            property <int> cursor;
-                            FocusScope {
-                                init => { self.focus(); }
-                                key-pressed(e) => {
-                                    if e.text == Key.Escape { genre-menu.close(); return accept; }
-                                    if e.text == Key.Return {
-                                        root.choose-genre(parent.cursor);
-                                        root.bar = -1;
-                                        home.enter-results();
-                                        genre-menu.close();
-                                        return accept;
-                                    }
-                                    if e.text != Key.UpArrow && e.text != Key.DownArrow { return reject; }
-                                    Keys.on = true;
-                                    parent.cursor = clamp(parent.cursor + (e.text == Key.UpArrow ? -1 : 1), 0, root.genres.length - 1);
-                                    genre-sv.content-y = clamp(genre-sv.content-y, genre-sv.visible-height - (parent.cursor + 1) * 40px, -parent.cursor * 40px);
-                                    accept
-                                }
-                            }
-                            genre-sv := ScrollView {
-                                x: 6px;
-                                y: 6px;
-                                width: parent.width - 12px;
-                                height: parent.height - 12px;
-                                content-height: root.genres.length * 40px;
-                                for g[i] in root.genres: MenuRow {
-                                    x: 0;
-                                    y: i * 40px;
-                                    width: genre-sv.visible-width;
-                                    text: g.title;
-                                    focused: i == genre-box.cursor;
-                                    text-color: root.home-sel == root.rows.length + i ? Theme.accent : Theme.text;
-                                    clicked => {
-                                        root.choose-genre(i);
-                                        genre-menu.close();
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                // scorrendo oltre il banner, i filtri salgono qui al posto del conteggio
-                if root.search != "" || -sv.content-y <= home.hero-h: Text {
-                    // senza film lo stato si legge al centro della pagina
-                    text: root.search == "" ? (root.movies.length > 0 ? root.status : "")
-                        : root.shown.length == 0 ? "Nessun film trovato"
-                        : root.shown.length == 1 ? "1 film trovato"
-                        : root.shown.length + " film trovati";
-                    color: Theme.muted;
-                    vertical-alignment: center;
-                    horizontal-stretch: 1;
-                    overflow: elide;
-                }
-                // solo i filtri principali; se la finestra è stretta, quelli che non ci stanno interi spariscono
-                if root.search == "" && -sv.content-y > home.hero-h: main-chips := Rectangle {
-                    horizontal-stretch: 1;
-                    min-width: 0;
-                    HorizontalLayout {
-                        x: 0;
-                        width: self.preferred-width;
-                        spacing: 10px;
-                        for k in root.main-rows: ChipButton {
-                            visible: self.x + self.width <= main-chips.width;
-                            text: root.rows[k].title;
-                            selected: root.home-sel == k;
-                            clicked => { root.choose-row(k); }
-                        }
-                    }
-                }
-                // Nome dell'utente: apre il menu dell'account.
+                Rectangle { width: 2px; }
+                // Menu dell'account.
                 user-btn := Rectangle {
-                    width: user-row.preferred-width + 28px;
+                    width: 40px;
                     height: 40px;
-                    border-radius: 20px;
-                    background: user-ta.has-hover ? #ffffff2e : #ffffff17;
-                    border-width: Keys.on && root.bar == 1 ? 3px : 0px;
+                    border-radius: 8px;
+                    background: user-ta.has-hover ? #30333de8 : #1a1c23e0;
+                    border-width: Keys.on && root.bar == 2 ? 3px : 0px;
                     border-color: white;
                     accessible-role: button;
                     accessible-label: "Account di " + root.user-name;
                     accessible-action-default => { user-menu.show(); }
-                    user-row := HorizontalLayout {
-                        x: 14px;
-                        Text { text: root.user-name; color: Theme.text; font-weight: 600; vertical-alignment: center; }
-                    }
+                    Text { text: "\u{e77b}"; font-family: "Segoe Fluent Icons"; font-size: 17px; color: Theme.text; }
                     user-ta := TouchArea { mouse-cursor: pointer; clicked => { user-menu.show(); } }
                     user-menu := PopupWindow {
                         x: parent.width - 200px;
@@ -1636,7 +1796,7 @@ export component AppWindow inherits Window {
                                     padding-right: 12px;
                                     padding-bottom: 8px;
                                     Text {
-                                        text: root.server-url + "\nPellicola " + root.app-version;
+                                        text: root.user-name + "\n" + root.server-url + "\nPellicola " + root.app-version;
                                         color: Theme.muted;
                                         font-size: 12px;
                                         wrap: word-wrap;
@@ -1647,51 +1807,41 @@ export component AppWindow inherits Window {
                     }
                 }
             }
-            sv := ScrollView {
-                content-height: (root.search != "" ? lib.preferred-height : home.h) + 40px;
-                home := Home {
-                    visible: root.search == "";
-                    // senza posizione Slint la centra, e resta una striscia vuota sopra il banner
-                    x: 0;
-                    y: 0;
-                    width: sv.visible-width;
-                    view-h: sv.visible-height;
-                    movies: root.movies;
-                    collections: root.collections;
-                    rows: root.rows;
-                    genres: root.genres;
-                    filter-rows: root.filter-rows;
-                    hero-index: root.hero-index;
-                    hero-image: root.hero-image;
-                    hero-text: root.hero-text;
-                    scroll-y: -sv.content-y;
-                    sel: root.home-sel;
-                    keys-here: root.bar < 0;
-                    leave-up => { root.bar = 0; }
-                    reveal(y, h) => { root.reveal(y, h); }
-                    open(id) => { root.open-detail(id); }
-                    open-collection(id) => { root.open-collection(id); }
-                    play(id, start) => { root.play(id, start); }
-                    choose(i) => { root.choose-row(i); }
-                }
-                lib := VerticalLayout {
-                    visible: root.search != "";
-                    x: 32px;
-                    y: 8px;
-                    width: sv.visible-width - 64px;
-                    spacing: 16px;
-                    // Durante la ricerca: prima le persone, poi i film.
-                    if root.people.length > 0: SectionTitle { text: "Persone"; }
-                    if root.people.length > 0: PersonGrid {
-                        people: root.people;
-                        clicked(id) => { root.open-person(id); }
+
+            // Generi in colonne, a tutta larghezza sotto la barra.
+            panel := Rectangle {
+                property <length> cell-w: (root.width - 64px) / root.genre-cols;
+                x: 0;
+                y: root.header-h;
+                width: 100%;
+                height: root.genres-open ? ceil(root.genres.length / root.genre-cols) * 43px + 22px : 0px;
+                animate height { duration: 180ms; easing: ease-out; }
+                clip: true;
+                for g[i] in panel.height > 0px ? root.genres : []: Rectangle {
+                    x: 32px + mod(i, root.genre-cols) * panel.cell-w;
+                    y: floor(i / root.genre-cols) * 43px;
+                    width: panel.cell-w;
+                    height: 43px;
+                    accessible-role: button;
+                    accessible-label: g.title;
+                    accessible-action-default => { root.choose-genre(i); }
+                    Rectangle {
+                        x: -10px;
+                        width: min(genre-name.preferred-width + 20px, parent.width);
+                        height: 34px;
+                        border-radius: 8px;
+                        border-width: Keys.on && i == root.genre-cursor ? 3px : 0px;
+                        border-color: white;
+                        genre-name := Text {
+                            x: 10px;
+                            width: parent.width - 20px;
+                            text: g.title;
+                            font-weight: 600;
+                            color: genre-ta.has-hover || root.home-sel == root.rows.length + i ? Theme.accent : Theme.text;
+                            overflow: elide;
+                        }
                     }
-                    if root.people.length > 0 && root.shown.length > 0: SectionTitle { text: "Film"; }
-                    results := MovieGrid {
-                        // senza ricerca la griglia è nascosta: niente card, niente locandine da scaricare
-                        movies: root.search != "" ? root.shown : [];
-                        clicked(id) => { root.open-detail(id); }
-                    }
+                    genre-ta := TouchArea { mouse-cursor: pointer; clicked => { root.choose-genre(i); } }
                 }
             }
         }

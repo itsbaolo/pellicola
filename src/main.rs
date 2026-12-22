@@ -273,7 +273,8 @@ fn load_movies(ui: &AppWindow) {
         let _ = weak.upgrade_in_event_loop(move |ui| match items {
             Ok(items) => {
                 ui.set_loading(false);
-                ui.set_status(format!("{} film", items.len()).into());
+                // al centro della pagina, se la libreria è vuota
+                ui.set_status(if items.is_empty() { "Nessun film sul server" } else { "" }.into());
                 PEOPLE.set(index_people(&items));
                 if let Some(e) = missing {
                     ui.set_notice(format!("Non tutte le collezioni sono state caricate: {e}").into());
@@ -337,8 +338,8 @@ fn load_movies(ui: &AppWindow) {
                 match ui.get_movies().row_count() {
                     0 => ui.set_status(e.into()),
                     // I film di prima restano: l'errore va nell'avviso, che si vede anche con la pagina scorsa.
-                    n => {
-                        ui.set_status(format!("{n} film").into());
+                    _ => {
+                        ui.set_status("".into());
                         ui.set_notice(e.into());
                     }
                 }
