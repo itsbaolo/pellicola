@@ -851,6 +851,7 @@ component Home inherits Rectangle {
     in property <[Movie]> movies;
     in property <[Movie]> collections;
     in property <[Row]> rows;
+    in property <[Row]> genres;
     in property <int> hero-index;
     in property <image> hero-image;
     in property <string> hero-text;
@@ -862,8 +863,9 @@ component Home inherits Rectangle {
     callback play(string, float);
     callback choose(int);
 
-    // riga scelta nei filtri (-1: tutte le righe)
+    // riga scelta nei filtri (-1: tutte le righe); dopo le righe vengono i generi
     in property <int> sel: -1;
+    property <Row> chosen: root.sel < root.rows.length ? root.rows[root.sel] : root.genres[root.sel - root.rows.length];
     out property <length> hero-h: 580px;
     property <length> bar-h: 60px;
     property <length> top: root.hero-h + root.bar-h;
@@ -872,9 +874,10 @@ component Home inherits Rectangle {
     property <length> cw: 190px;
     property <length> ch: 285px;
     property <int> cols: max(1, floor((root.width - 64px + root.gap) / (root.cw + root.gap)));
-    property <int> count: root.sel < 0 ? 0 : root.rows[root.sel].all.length;
-    out property <length> h: root.top
-        + (root.sel < 0 ? root.rows.length * root.row-h : 44px + ceil(root.count / root.cols) * (root.ch + root.gap)) + 30px;
+    property <int> count: root.sel < 0 ? 0 : root.chosen.all.length;
+    // con pochi film resta comunque lo spazio per portare i risultati in cima
+    out property <length> h: root.sel < 0 ? root.top + root.rows.length * root.row-h + 30px
+        : max(root.hero-h + root.view-h, root.top + 44px + ceil(root.count / root.cols) * (root.ch + root.gap) + 30px);
     property <Movie> hero: root.movies[root.hero-index];
     height: root.h;
 
@@ -943,17 +946,17 @@ component Home inherits Rectangle {
     }
     // griglia della categoria scelta, con tutti i suoi film
     if root.sel >= 0: grid := Rectangle {
-        property <bool> collections: root.rows[root.sel].collections;
+        property <bool> collections: root.chosen.collections;
         property <[Movie]> items: self.collections ? root.collections : root.movies;
         Text {
             x: 32px;
             y: root.top;
-            text: root.rows[root.sel].title + "  ·  " + root.count + (grid.collections ? " collezioni" : " film");
+            text: root.chosen.title + "  ·  " + root.count + (grid.collections ? " collezioni" : " film");
             color: Theme.text;
             font-size: 20px;
             font-weight: 700;
         }
-        for i[n] in root.rows[root.sel].all: cell := Rectangle {
+        for i[n] in root.chosen.all: cell := Rectangle {
             x: 32px + mod(n, root.cols) * (root.cw + root.gap);
             y: root.top + 44px + floor(n / root.cols) * (root.ch + root.gap);
             width: root.cw;
@@ -1002,6 +1005,8 @@ export component AppWindow inherits Window {
     in property <[Movie]> shown;
     // Home: righe e film in evidenza.
     in property <[Row]> rows;
+    // Menu "Generi" in alto: tutti i generi con i loro film.
+    in property <[Row]> genres;
     // indici in `rows` dei filtri che restano nella barra in alto scorrendo
     in property <[int]> main-rows;
     in property <int> hero-index: -1;
@@ -1010,12 +1015,22 @@ export component AppWindow inherits Window {
     in-out property <string> search;
     callback search-changed();
 
-    // Filtro della home scelto (-1: tutte le righe).
+    // Filtro della home scelto (-1: tutte le righe; da `rows.length` in poi: i generi).
     in-out property <int> home-sel: -1;
     function choose-row(i: int) {
         root.home-sel = i;
         // se la pagina è scorsa, si riparte dall'inizio dei risultati lasciando il banner sopra
         if -sv.content-y > home.hero-h { sv.content-y = -home.hero-h; }
+    }
+
+    // Dal menu "Generi": chiude la ricerca e porta i film del genere in cima.
+    function choose-genre(i: int) {
+        if root.search != "" {
+            root.search = "";
+            root.search-changed();
+        }
+        root.home-sel = root.rows.length + i;
+        sv.content-y = -home.hero-h;
     }
 
     // Clic su "Pellicola": home con tutte le righe, dall'inizio.
@@ -1142,6 +1157,61 @@ export component AppWindow inherits Window {
                     text <=> root.search;
                     edited => { root.search-changed(); }
                 }
+                genre-btn := Rectangle {
+                    property <bool> selected: root.search == "" && root.home-sel >= root.rows.length;
+                    width: genre-label.preferred-width + 50px;
+                    height: 40px;
+                    border-radius: 20px;
+                    background: self.selected ? Theme.accent : genre-ta.has-hover ? #ffffff2e : #ffffff17;
+                    accessible-role: button;
+                    accessible-label: "Generi";
+                    accessible-action-default => { genre-menu.show(); }
+                    genre-label := Text { x: 16px; text: "Generi"; color: genre-btn.selected ? Theme.on-accent : Theme.text; font-weight: 600; vertical-alignment: center; }
+                    // freccia disegnata: nel carattere dell'app il simbolo non c'è
+                    Path {
+                        x: parent.width - 26px;
+                        width: 10px;
+                        height: 5px;
+                        stroke: genre-label.color;
+                        stroke-width: 2px;
+                        commands: "M 0 0 L 5 5 L 10 0";
+                    }
+                    genre-ta := TouchArea { mouse-cursor: pointer; clicked => { genre-menu.show(); } }
+                    genre-menu := PopupWindow {
+                        x: 0;
+                        y: parent.height + 8px;
+                        width: 230px;
+                        // se la finestra è bassa la lista scorre
+                        height: min(root.genres.length * 40px + 12px, root.height - 90px);
+                        close-policy: close-on-click-outside;
+                        Rectangle {
+                            background: Theme.surface;
+                            border-radius: 12px;
+                            border-width: 1px;
+                            border-color: #ffffff20;
+                            drop-shadow-blur: 18px;
+                            drop-shadow-color: #00000090;
+                            genre-sv := ScrollView {
+                                x: 6px;
+                                y: 6px;
+                                width: parent.width - 12px;
+                                height: parent.height - 12px;
+                                content-height: root.genres.length * 40px;
+                                for g[i] in root.genres: MenuRow {
+                                    x: 0;
+                                    y: i * 40px;
+                                    width: genre-sv.visible-width;
+                                    text: g.title;
+                                    text-color: root.home-sel == root.rows.length + i ? Theme.accent : Theme.text;
+                                    clicked => {
+                                        root.choose-genre(i);
+                                        genre-menu.close();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 // scorrendo oltre il banner, i filtri salgono qui al posto del conteggio
                 if root.search != "" || -sv.content-y <= home.hero-h: Text {
                     text: root.search == "" ? root.status
@@ -1224,6 +1294,7 @@ export component AppWindow inherits Window {
                     movies: root.movies;
                     collections: root.collections;
                     rows: root.rows;
+                    genres: root.genres;
                     hero-index: root.hero-index;
                     hero-image: root.hero-image;
                     hero-text: root.hero-text;

@@ -182,6 +182,7 @@ fn load_movies(ui: &AppWindow) {
         let items = jellyfin::movies(&s, &dev);
         let collections = items.as_deref().map_or(Ok(Vec::new()), |v| load_collections(&s, &dev, v));
         let rows = items.as_deref().map(details::home_rows).unwrap_or_default();
+        let genres = items.as_deref().map(details::genres).unwrap_or_default();
         // Film in evidenza: il primo della prima riga (iniziato, altrimenti consigliato).
         let hero_i = rows.first().and_then(|(_, v)| v.first().copied());
         let hero = items.as_ref().ok().zip(hero_i).map(|(v, i)| v[i].id.clone());
@@ -219,14 +220,18 @@ fn load_movies(ui: &AppWindow) {
                 COLLECTIONS.set(collections);
                 ui.set_collections(model(covers));
                 // Le righe possono cambiare (es. nasce "Continua a guardare"): il filtro scelto si ritrova per titolo.
-                let sel = ui.get_rows().row_data(ui.get_home_sel() as usize).map(|r| r.title);
-                ui.set_home_sel(rows.iter().position(|r| Some(&r.title) == sel.as_ref()).map_or(-1, |i| i as i32));
+                // I generi sono numerati dopo le righe.
+                let genres = home_rows(genres);
+                let sel = ui.get_rows().iter().chain(ui.get_genres().iter()).nth(ui.get_home_sel() as usize).map(|r| r.title);
+                let same = rows.iter().chain(&genres).position(|r| Some(&r.title) == sel.as_ref());
+                ui.set_home_sel(same.map_or(-1, |i| i as i32));
                 // nella barra in alto, scorrendo, restano solo questi filtri
                 let main_rows = ["Continua a guardare", "Collezioni", "Aggiunti di recente", "Ultime uscite"];
                 ui.set_main_rows(model(
                     main_rows.iter().filter_map(|t| rows.iter().position(|r| r.title == *t)).map(|i| i as i32).collect(),
                 ));
                 ui.set_rows(model(rows));
+                ui.set_genres(model(genres));
                 if let Some(i) = hero_i {
                     // film diverso: via lo sfondo del precedente
                     if ui.get_movies().row_data(ui.get_hero_index() as usize).is_some_and(|m| m.id != movies[i].id) {

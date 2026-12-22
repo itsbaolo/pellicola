@@ -361,8 +361,8 @@ pub fn collection(mut info: Item, films: &[Item], library: &[Item]) -> Option<Co
 
 /// Righe della home come (titolo, indici dentro `items`), nell'ordine:
 /// Continua a guardare, Consigliati (i più votati tra i non visti), Aggiunti di recente, Ultime uscite,
-/// Non ancora visti, un genere per riga (almeno 5 film, dal più numeroso), un decennio per riga
-/// (almeno 5 film, dal più recente), fino a 5 attori (vedi sotto). Righe vuote omesse.
+/// Non ancora visti, un decennio per riga (almeno 5 film, dal più recente), fino a 5 attori (vedi sotto).
+/// Righe vuote omesse. I generi stanno nel menu in alto (`genres`).
 pub fn home_rows(items: &[Item]) -> Vec<(String, Vec<usize>)> {
     let all = 0..items.len();
     let started = |i: usize| items[i].user_data.as_ref().is_some_and(|u| u.playback_position_ticks > 0);
@@ -396,16 +396,6 @@ pub fn home_rows(items: &[Item]) -> Vec<(String, Vec<usize>)> {
         ),
         ("Non ancora visti".to_string(), unwatched),
     ];
-
-    let mut genres = Vec::new();
-    for (i, it) in items.iter().enumerate() {
-        for g in &it.genres {
-            group(&mut genres, g.clone(), i);
-        }
-    }
-    genres.retain(|(_, v): &(String, Vec<usize>)| v.len() >= 5);
-    genres.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(a.0.cmp(&b.0)));
-    rows.extend(genres);
 
     let mut decades = Vec::new();
     for i in all.clone().filter(|&i| year(i) > 0) {
@@ -452,6 +442,18 @@ pub fn home_rows(items: &[Item]) -> Vec<(String, Vec<usize>)> {
     rows
 }
 
+/// Tutti i generi in ordine alfabetico, ognuno con gli indici dei suoi film dentro `items`.
+pub fn genres(items: &[Item]) -> Vec<(String, Vec<usize>)> {
+    let mut genres = Vec::new();
+    for (i, it) in items.iter().enumerate() {
+        for g in &it.genres {
+            group(&mut genres, g.clone(), i);
+        }
+    }
+    genres.sort_by(|a, b| a.0.cmp(&b.0));
+    genres
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -476,19 +478,26 @@ mod tests {
             .collect();
         let rows = home_rows(&items);
         let titles: Vec<&str> = rows.iter().map(|(t, _)| t.as_str()).collect();
-        // Horror ha un solo film: niente riga. Nessun voto: niente Consigliati.
-        assert_eq!(
-            titles,
-            ["Continua a guardare", "Aggiunti di recente", "Ultime uscite", "Non ancora visti", "Dramma", "Anni 2000"]
-        );
+        // Nessun voto: niente Consigliati. I generi non sono righe della home.
+        assert_eq!(titles, ["Continua a guardare", "Aggiunti di recente", "Ultime uscite", "Non ancora visti", "Anni 2000"]);
         assert_eq!(rows[0].1, [1]);
         assert_eq!(rows[1].1, [0, 1, 2, 3, 4, 5]);
         // senza PremiereDate vale l'anno: dal più recente
         assert_eq!(rows[2].1, [5, 4, 3, 2, 1, 0]);
-        assert_eq!(rows[4].1, [0, 1, 2, 3, 4]);
         // nessun film iniziato: la riga sparisce
         items[1].user_data = None;
         assert_eq!(home_rows(&items)[0].0, "Aggiunti di recente");
+    }
+
+    #[test]
+    fn generi_in_ordine_alfabetico() {
+        let items = [
+            film(r#"{"Id":"a","Name":"A","Genres":["Dramma","Azione"]}"#),
+            film(r#"{"Id":"b","Name":"B"}"#),
+            film(r#"{"Id":"c","Name":"C","Genres":["Dramma"]}"#),
+        ];
+        // anche quelli con un film solo
+        assert_eq!(genres(&items), [("Azione".to_string(), vec![0]), ("Dramma".to_string(), vec![0, 2])]);
     }
 
     #[test]
