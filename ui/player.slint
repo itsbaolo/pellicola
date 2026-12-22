@@ -150,16 +150,33 @@ component SkipButton inherits RoundButton {
     label: root.forward ? "Avanti di 10 secondi" : "Indietro di 10 secondi";
     clicked => { Playback.skip(root.forward ? 10 : -10); }
 
-    Text {
-        y: 0;
-        height: parent.height * 0.92;
-        text: root.forward ? "↻" : "↺";
-        font-family: "Segoe UI Symbol";
-        font-size: root.size * 0.72;
-        color: Theme.text;
-        vertical-alignment: center;
+    // Disegnata, non un carattere: così il cerchio è al centro del pulsante, come il numero.
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 100;
+        viewbox-height: 100;
+        stroke: Theme.text;
+        stroke-width: root.size * 0.04;
+        commands: root.forward ? "M 67 33 A 24 24 0 1 1 50 26" : "M 33 33 A 24 24 0 1 0 50 26";
     }
-    Text { text: "10"; font-size: root.size * 0.2; font-weight: 800; color: Theme.text; }
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 100;
+        viewbox-height: 100;
+        fill: Theme.text;
+        commands: root.forward ? "M 49 17 L 61 26 L 49 35 Z" : "M 51 17 L 39 26 L 51 35 Z";
+    }
+    Text {
+        // le cifre stanno un po' sotto il centro della riga di testo, e l'1 ha uno spazio vuoto davanti
+        x: (parent.width - self.width) / 2 - self.font-size * 0.05;
+        y: (parent.height - self.height) / 2 - self.font-size * 0.06;
+        text: "10";
+        font-size: root.size * 0.2;
+        font-weight: 800;
+        color: Theme.text;
+    }
 }
 
 component VolumeBar inherits Rectangle {
