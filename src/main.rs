@@ -507,6 +507,7 @@ fn main() -> Result<(), slint::PlatformError> {
     slint::BackendSelector::new().require_opengl_with_version(3, 3).select()?;
     let ui = AppWindow::new()?;
     start_posters(&ui);
+    ui.set_app_version(env!("CARGO_PKG_VERSION").into());
 
     let style = player::SubtitleStyle::load();
     let bar = ui.global::<Playback>();

@@ -909,6 +909,7 @@ export component AppWindow inherits Window {
     in-out property <string> username;
     in-out property <string> password;
     in property <string> user-name;
+    in property <string> app-version;
     in property <string> error-text;
     in property <bool> busy: false;
 
@@ -1109,6 +1110,18 @@ export component AppWindow inherits Window {
                                 padding: 6px;
                                 AccountRow { text: "Aggiorna libreria"; clicked => { root.refresh(); } }
                                 AccountRow { text: "Esci"; text-color: Theme.danger; clicked => { root.logout(); } }
+                                Rectangle { height: 13px; Rectangle { height: 1px; background: #ffffff20; } }
+                                HorizontalLayout {
+                                    padding-left: 12px;
+                                    padding-right: 12px;
+                                    padding-bottom: 8px;
+                                    Text {
+                                        text: root.server-url + "\nPellicola " + root.app-version;
+                                        color: Theme.muted;
+                                        font-size: 12px;
+                                        wrap: word-wrap;
+                                    }
+                                }
                             }
                         }
                     }
