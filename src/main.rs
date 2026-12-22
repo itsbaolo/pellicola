@@ -47,7 +47,7 @@ fn find_movie(ui: &AppWindow, id: &str) -> Option<Movie> {
 
 /// Mette la locandina nelle card di quel film, ovunque siano mostrate (le righe della home usano `movies`).
 fn apply_poster(ui: &AppWindow, id: &str, poster: &slint::Image) {
-    for model in [ui.get_movies(), ui.get_similar(), ui.get_profile_movies()] {
+    for model in [ui.get_movies(), ui.get_collections(), ui.get_similar(), ui.get_profile_movies()] {
         for i in 0..model.row_count() {
             if let Some(mut m) = model.row_data(i).filter(|m| m.id == id) {
                 m.poster = poster.clone();
@@ -140,7 +140,7 @@ fn home_rows(rows: Vec<(String, Vec<usize>)>) -> Vec<Row> {
         .map(|(title, all)| {
             let all: Vec<i32> = all.into_iter().map(|i| i as i32).collect();
             // la riga ne mostra al massimo 20: oltre si apre il filtro
-            Row { title: title.into(), idx: model(all.iter().take(20).copied().collect()), all: model(all) }
+            Row { title: title.into(), idx: model(all.iter().take(20).copied().collect()), all: model(all), collections: false }
         })
         .collect()
 }
@@ -162,7 +162,7 @@ fn film_collections(id: &str, movies: &ModelRc<Movie>) -> ModelRc<Row> {
     COLLECTIONS.with_borrow(|all| {
         let rows = all.iter().filter(|c| c.films.contains(&film)).map(|c| {
             let others = model(c.films.iter().filter(|&&i| i != film).map(|&i| i as i32).collect());
-            Row { title: format!("Fa parte di: {}", c.info.name).into(), idx: others.clone(), all: others }
+            Row { title: format!("Fa parte di: {}", c.info.name).into(), idx: others.clone(), all: others, collections: false }
         });
         model(rows.collect())
     })
@@ -185,23 +185,35 @@ fn load_movies(ui: &AppWindow) {
             Ok(items) => {
                 ui.set_status(format!("{} film", items.len()).into());
                 PEOPLE.set(index_people(&items));
-                COLLECTIONS.set(collections.unwrap_or_else(|e| {
+                let collections = collections.unwrap_or_else(|e| {
                     ui.set_notice(e.into());
                     Vec::new()
-                }));
+                });
                 // Le locandine già scaricate restano: dopo un film l'elenco si ricarica.
-                let poster = |id: &str| find_movie(&ui, id).map(|m| m.poster).unwrap_or_default();
-                let movies: Vec<Movie> = items.iter().map(|it| Movie { poster: poster(&it.id), ..to_movie(it) }).collect();
+                let poster = |id: &str| {
+                    ui.get_movies().iter().chain(ui.get_collections().iter()).find(|m| m.id == id).map(|m| m.poster).unwrap_or_default()
+                };
+                let card = |it: &jellyfin::Item| Movie { poster: poster(&it.id), ..to_movie(it) };
+                let movies: Vec<Movie> = items.iter().map(card).collect();
+                let covers: Vec<Movie> = collections.iter().map(|c| card(&c.info)).collect();
                 // Film senza locandina sul server: nessun tag, resta il riquadro con il titolo.
                 POSTER_TAGS.set(
                     items
                         .iter()
-                        .zip(&movies)
+                        .chain(collections.iter().map(|c| &c.info))
+                        .zip(movies.iter().chain(&covers))
                         .filter(|(_, m)| m.poster.size().width == 0)
                         .filter_map(|(it, _)| Some((it.id.clone(), it.image_tags.get("Primary")?.clone())))
                         .collect(),
                 );
-                let rows = home_rows(rows);
+                let mut rows = home_rows(rows);
+                if !covers.is_empty() {
+                    let at = rows.iter().position(|r| r.title == "Ultime uscite").map_or(rows.len(), |i| i + 1);
+                    let all = model((0..covers.len() as i32).collect());
+                    rows.insert(at, Row { title: "Collezioni".into(), idx: all.clone(), all, collections: true });
+                }
+                COLLECTIONS.set(collections);
+                ui.set_collections(model(covers));
                 // Le righe possono cambiare (es. nasce "Continua a guardare"): il filtro scelto si ritrova per titolo.
                 let sel = ui.get_rows().row_data(ui.get_home_sel() as usize).map(|r| r.title);
                 ui.set_home_sel(rows.iter().position(|r| Some(&r.title) == sel.as_ref()).map_or(-1, |i| i as i32));
@@ -476,6 +488,46 @@ fn open_person(ui: &AppWindow, id: &str) {
     });
 }
 
+/// Apre la pagina di una collezione, che è quella del profilo con locandina, trama e film.
+fn open_collection(ui: &AppWindow, id: &str) {
+    let Some(s) = jellyfin::load_session() else { return };
+    let library = ui.get_movies();
+    let Some((overview, movies)) = COLLECTIONS.with_borrow(|all| {
+        let c = all.iter().find(|c| c.info.id == id)?;
+        let movies = c.films.iter().filter_map(|&i| library.row_data(i)).collect();
+        Some((c.info.overview.clone().unwrap_or_default(), movies))
+    }) else {
+        return;
+    };
+    let card = ui.get_collections().iter().find(|m| m.id == id).unwrap_or_default();
+    ui.set_profile(Profile {
+        id: id.into(),
+        name: card.title,
+        photo: card.poster,
+        overview: overview.into(),
+        collection: true,
+        ..Default::default()
+    });
+    ui.set_profile_movies(model(movies));
+    ui.set_notice("".into());
+    ui.set_person_return("".into());
+    ui.set_person_open(true);
+
+    // La locandina della home è piccola: qui serve più nitida.
+    let id = id.to_string();
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let photo = jellyfin::image(&s, &jellyfin::device_id(), &id, "Primary", 460).ok().and_then(|b| decode(&b));
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            let mut p = ui.get_profile();
+            if let Some(buf) = photo.filter(|_| p.id == id.as_str()) {
+                p.photo = slint::Image::from_rgb8(buf);
+                ui.set_profile(p);
+            }
+        });
+    });
+}
+
 /// Apre trailer e Wikipedia nel browser. L'indirizzo arriva dai metadati del server: si accetta solo https.
 fn open_url(url: &str) -> Result<(), String> {
     let u = reqwest::Url::parse(url).map_err(|_| "Indirizzo non valido".to_string())?;
@@ -597,6 +649,7 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.set_people(ModelRc::default());
         PEOPLE.set(Vec::new());
         COLLECTIONS.set(Vec::new());
+        ui.set_collections(ModelRc::default());
         ui.set_search(SharedString::new());
         ui.set_detail_open(false);
         ui.set_person_open(false);
@@ -615,6 +668,9 @@ fn main() -> Result<(), slint::PlatformError> {
 
     let weak = ui.as_weak();
     ui.on_open_person(move |id| open_person(&weak.unwrap(), &id));
+
+    let weak = ui.as_weak();
+    ui.on_open_collection(move |id| open_collection(&weak.unwrap(), &id));
 
     let weak = ui.as_weak();
     ui.on_open_url(move |url| {

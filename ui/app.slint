@@ -41,6 +41,8 @@ export struct Profile {
     overview: string,
     wikipedia: string,
     loading: bool,
+    // la stessa pagina mostra le collezioni: locandina, trama e film
+    collection: bool,
 }
 
 export struct Detail {
@@ -261,6 +263,8 @@ export struct Row {
     // `idx` sono le prime 20 (la riga), `all` tutte (la griglia del filtro).
     idx: [int],
     all: [int],
+    // la riga "Collezioni": gli indici sono dentro `collections`, non `movies`
+    collections: bool,
 }
 
 // Locandina grande senza testo: il titolo compare al passaggio.
@@ -651,7 +655,7 @@ component PersonPage inherits Rectangle {
                         }
 
                         if root.profile.loading: Text { text: "Caricamento..."; color: Theme.muted; }
-                        if !root.profile.loading && root.profile.overview == "": Text {
+                        if !root.profile.loading && !root.profile.collection && root.profile.overview == "": Text {
                             text: "Nessuna biografia sul server.";
                             color: Theme.muted;
                             font-size: 15px;
@@ -786,6 +790,7 @@ component Chips inherits Rectangle {
 // Per restare leggera crea solo le righe vicine allo schermo (le altre nascono scorrendo).
 component Home inherits Rectangle {
     in property <[Movie]> movies;
+    in property <[Movie]> collections;
     in property <[Row]> rows;
     in property <int> hero-index;
     in property <image> hero-image;
@@ -794,6 +799,7 @@ component Home inherits Rectangle {
     in property <length> scroll-y;
     in property <length> view-h;
     callback open(string);
+    callback open-collection(string);
     callback play(string, float);
     callback choose(int);
 
@@ -871,17 +877,19 @@ component Home inherits Rectangle {
                 width: parent.width;
                 title: r.title;
                 idx: r.idx;
-                movies: root.movies;
-                clicked(id) => { root.open(id); }
+                movies: r.collections ? root.collections : root.movies;
+                clicked(id) => { if r.collections { root.open-collection(id); } else { root.open(id); } }
             }
         }
     }
     // griglia della categoria scelta, con tutti i suoi film
-    if root.sel >= 0: Rectangle {
+    if root.sel >= 0: grid := Rectangle {
+        property <bool> collections: root.rows[root.sel].collections;
+        property <[Movie]> items: self.collections ? root.collections : root.movies;
         Text {
             x: 32px;
             y: root.top;
-            text: root.rows[root.sel].title + "  ·  " + root.count + " film";
+            text: root.rows[root.sel].title + "  ·  " + root.count + (grid.collections ? " collezioni" : " film");
             color: Theme.text;
             font-size: 20px;
             font-weight: 700;
@@ -893,8 +901,8 @@ component Home inherits Rectangle {
             height: root.ch;
             // come le righe: una schermata sopra, due sotto
             if cell.y + cell.height > root.scroll-y - root.view-h && cell.y < root.scroll-y + 2 * root.view-h: PosterCard {
-                movie: root.movies[i];
-                clicked => { root.open(root.movies[i].id); }
+                movie: grid.items[i];
+                clicked => { if grid.collections { root.open-collection(grid.items[i].id); } else { root.open(grid.items[i].id); } }
             }
         }
     }
@@ -977,6 +985,9 @@ export component AppWindow inherits Window {
     in property <Profile> profile;
     in property <[Movie]> profile-movies;
     callback open-person(string);
+    // Locandine delle collezioni (come film senza durata) e apertura della loro pagina.
+    in property <[Movie]> collections;
+    callback open-collection(string);
     in-out property <string> notice;
 
     callback login();
@@ -1152,6 +1163,7 @@ export component AppWindow inherits Window {
                     width: sv.visible-width;
                     view-h: sv.visible-height;
                     movies: root.movies;
+                    collections: root.collections;
                     rows: root.rows;
                     hero-index: root.hero-index;
                     hero-image: root.hero-image;
@@ -1159,6 +1171,7 @@ export component AppWindow inherits Window {
                     scroll-y: -sv.content-y;
                     sel: root.home-sel;
                     open(id) => { root.open-detail(id); }
+                    open-collection(id) => { root.open-collection(id); }
                     play(id, start) => { root.play(id, start); }
                     choose(i) => { root.choose-row(i); }
                 }
