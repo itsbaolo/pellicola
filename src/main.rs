@@ -195,7 +195,14 @@ fn load_movies(ui: &AppWindow) {
                 ui.set_shown(shown_model(&ui, all.clone()));
                 ui.set_movies(all);
             }
-            Err(e) => ui.set_status(e.into()),
+            Err(e) => match ui.get_movies().row_count() {
+                0 => ui.set_status(e.into()),
+                // I film di prima restano: l'errore va nell'avviso, che si vede anche con la pagina scorsa.
+                n => {
+                    ui.set_status(format!("{n} film").into());
+                    ui.set_notice(e.into());
+                }
+            },
         });
         if let Some(id) = hero
             && let Some(buf) = jellyfin::image(&s, &dev, &id, "Backdrop", 1280).ok().and_then(|b| decode(&b))
@@ -559,6 +566,13 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.set_detail_open(false);
         ui.set_person_open(false);
         ui.set_logged_in(false);
+    });
+
+    let weak = ui.as_weak();
+    ui.on_refresh(move || {
+        let ui = weak.unwrap();
+        ui.set_notice("".into());
+        load_movies(&ui);
     });
 
     let weak = ui.as_weak();

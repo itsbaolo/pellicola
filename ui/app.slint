@@ -707,6 +707,21 @@ component ChipButton inherits Rectangle {
     ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
+// Una voce del menu dell'account.
+component AccountRow inherits Rectangle {
+    in property <string> text;
+    in property <color> text-color: Theme.text;
+    callback clicked();
+    height: 40px;
+    border-radius: 8px;
+    background: ta.has-hover ? #ffffff17 : transparent;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    Text { x: 12px; text: root.text; color: root.text-color; font-weight: 600; vertical-alignment: center; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
 component Chips inherits Rectangle {
     in property <[Row]> rows;
     in property <int> sel;
@@ -947,6 +962,8 @@ export component AppWindow inherits Window {
 
     callback login();
     callback logout();
+    // Ricarica l'elenco dei film dal server.
+    callback refresh();
     callback open-detail(string);
     // (id, secondi da cui partire)
     callback play(string, float);
@@ -1063,7 +1080,7 @@ export component AppWindow inherits Window {
                         }
                     }
                 }
-                // Nome dell'utente: apre il menu dell'account (per ora solo Esci; le impostazioni verranno qui).
+                // Nome dell'utente: apre il menu dell'account.
                 user-btn := Rectangle {
                     width: user-row.preferred-width + 28px;
                     height: 40px;
@@ -1090,16 +1107,8 @@ export component AppWindow inherits Window {
                             drop-shadow-color: #00000090;
                             VerticalLayout {
                                 padding: 6px;
-                                Rectangle {
-                                    height: 40px;
-                                    border-radius: 8px;
-                                    background: logout-ta.has-hover ? #ffffff17 : transparent;
-                                    accessible-role: button;
-                                    accessible-label: "Esci";
-                                    accessible-action-default => { root.logout(); }
-                                    Text { x: 12px; text: "Esci"; color: Theme.danger; font-weight: 600; vertical-alignment: center; }
-                                    logout-ta := TouchArea { mouse-cursor: pointer; clicked => { root.logout(); } }
-                                }
+                                AccountRow { text: "Aggiorna libreria"; clicked => { root.refresh(); } }
+                                AccountRow { text: "Esci"; text-color: Theme.danger; clicked => { root.logout(); } }
                             }
                         }
                     }
