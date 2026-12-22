@@ -306,24 +306,16 @@ pub fn long_date((y, m, d): Date) -> String {
     format!("{d} {} {y}", MONTHS[m as usize - 1])
 }
 
-/// Righe del profilo: nascita con l'età, morte, luogo di nascita.
-pub fn person_facts(p: &PersonDetails, today: Date) -> Vec<(&'static str, String)> {
+/// Riquadro del profilo: età e, sotto, le date ("62 anni", "18 dicembre 1963").
+pub fn life(p: &PersonDetails, today: Date) -> (String, String) {
     let born = p.premiere_date.as_deref().and_then(day);
     let died = p.end_date.as_deref().and_then(day);
-    let mut rows = Vec::new();
     match (born, died) {
-        (Some(b), Some(d)) => {
-            rows.push(("Nascita", long_date(b)));
-            rows.push(("Morte", format!("{} (a {} anni)", long_date(d), age(b, d))));
-        }
-        (Some(b), None) => rows.push(("Nascita", format!("{} ({} anni)", long_date(b), age(b, today)))),
-        (None, Some(d)) => rows.push(("Morte", long_date(d))),
-        (None, None) => {}
+        (Some(b), Some(d)) => (format!("{} anni", age(b, d)), format!("{} – {}", long_date(b), long_date(d))),
+        (Some(b), None) => (format!("{} anni", age(b, today)), long_date(b)),
+        (None, Some(d)) => (long_date(d), "Morte".into()),
+        (None, None) => Default::default(),
     }
-    if let Some(place) = p.production_locations.first() {
-        rows.push(("Luogo di nascita", place.clone()));
-    }
-    rows
 }
 
 /// Nome dell'attività per un tipo di Jellyfin. Si usa l'attività e non "attore/attrice"
@@ -661,12 +653,12 @@ mod tests {
     fn righe_del_profilo() {
         let vivo = PersonDetails {
             premiere_date: Some("1963-12-17T23:00:00.0000000Z".into()),
-            production_locations: vec!["Shawnee, Oklahoma, USA".into()],
+
             ..Default::default()
         };
         assert_eq!(
-            person_facts(&vivo, (2026, 12, 17)),
-            [("Nascita", "18 dicembre 1963 (62 anni)".to_string()), ("Luogo di nascita", "Shawnee, Oklahoma, USA".into())]
+            life(&vivo, (2026, 12, 17)),
+            ("62 anni".to_string(), "18 dicembre 1963".to_string())
         );
         let morto = PersonDetails {
             premiere_date: Some("1925-03-25T23:00:00Z".into()),
@@ -674,10 +666,10 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            person_facts(&morto, (2026, 12, 17)),
-            [("Nascita", "26 marzo 1925".to_string()), ("Morte", "6 ottobre 1979 (a 54 anni)".into())]
+            life(&morto, (2026, 12, 17)),
+            ("54 anni".to_string(), "26 marzo 1925 – 6 ottobre 1979".to_string())
         );
-        assert!(person_facts(&PersonDetails::default(), (2026, 12, 17)).is_empty());
+        assert_eq!(life(&PersonDetails::default(), (2026, 12, 17)), Default::default());
     }
 
     #[test]

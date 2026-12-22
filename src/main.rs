@@ -382,9 +382,9 @@ fn mark(ui: &AppWindow, id: &str, played: bool) {
     });
 }
 
-/// Colori della scheda, dalla sua locandina.
-fn set_tint(d: &mut Detail) {
-    (d.hue, d.saturation) = d.poster.to_rgb8().and_then(|b| posters::tint(b.as_bytes())).unwrap_or_default();
+/// Colore di una pagina dalla sua locandina: tonalità e saturazione, zero se non ce n'è uno.
+fn tint_of(poster: &slint::Image) -> (f32, f32) {
+    poster.to_rgb8().and_then(|b| posters::tint(b.as_bytes())).unwrap_or_default()
 }
 
 /// Apre la scheda subito con i dati della griglia, poi la completa dal server.
@@ -405,7 +405,7 @@ fn open_detail(ui: &AppWindow, id: &str) {
         loading: true,
         ..Default::default()
     };
-    set_tint(&mut detail);
+    (detail.hue, detail.saturation) = tint_of(&detail.poster);
     ui.set_detail(detail);
     ui.set_similar(ModelRc::default());
     ui.set_detail_collections(film_collections(id, &ui.get_movies()));
@@ -438,7 +438,7 @@ fn open_detail(ui: &AppWindow, id: &str) {
                 let known = d.poster.size().width > 0;
                 d.poster = slint::Image::from_rgb8(p);
                 if !known {
-                    set_tint(&mut d);
+                    (d.hue, d.saturation) = tint_of(&d.poster);
                 }
             }
             ui.set_detail(d);
@@ -584,10 +584,14 @@ fn load_photos(ui: &AppWindow, people: &[&jellyfin::Person]) {
 fn open_person(ui: &AppWindow, id: &str) {
     let Some(s) = jellyfin::load_session() else { return };
     let card = ui.get_detail().people.iter().chain(ui.get_people().iter()).find(|c| c.id == id).unwrap_or_default();
-    ui.set_profile(Profile { id: id.into(), name: card.name, photo: card.photo, loading: true, ..Default::default() });
+    // Resta il colore del film da cui si arriva; dalla ricerca lo dà il primo film che ne ha uno.
+    let film = ui.get_detail_open().then(|| ui.get_detail());
+    let (hue, saturation) = film.as_ref().map(|d| (d.hue, d.saturation)).unwrap_or_default();
+    ui.set_profile(Profile { id: id.into(), name: card.name, photo: card.photo, hue, saturation, loading: true, ..Default::default() });
     ui.set_profile_movies(ModelRc::default());
     ui.set_notice("".into());
-    ui.set_person_return(if ui.get_detail_open() { ui.get_detail().id } else { SharedString::new() });
+    let from_search = film.is_none();
+    ui.set_person_return(film.map(|d| d.id).unwrap_or_default());
     ui.set_detail_open(false);
     ui.set_person_open(true);
 
@@ -598,6 +602,11 @@ fn open_person(ui: &AppWindow, id: &str) {
         let person = jellyfin::person(&s, &dev, &id);
         let movies = jellyfin::person_movies(&s, &dev, &id).unwrap_or_default();
         let photo = jellyfin::image(&s, &dev, &id, "Primary", 460).ok().and_then(|b| decode(&b));
+        let color = |m: &jellyfin::Item| {
+            let poster = jellyfin::image(&s, &dev, &m.id, "Primary", posters::WIDTH).ok().and_then(|b| decode(&b))?;
+            posters::tint(poster.as_bytes())
+        };
+        let tint = if from_search { movies.iter().take(3).find_map(color) } else { None };
         let _ = weak.upgrade_in_event_loop(move |ui| {
             // Nel frattempo si è aperta un'altra persona.
             let mut p = ui.get_profile();
@@ -608,17 +617,21 @@ fn open_person(ui: &AppWindow, id: &str) {
             match person {
                 Ok(d) => {
                     let kinds = movies.iter().flat_map(|m| &m.people).filter(|x| x.id == id).map(|x| x.kind.as_str());
-                    p.roles = details::roles(kinds).into();
+                    let about = [details::roles(kinds), d.production_locations.first().cloned().unwrap_or_default()];
+                    p.about = about.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("  ·  ").into();
                     p.name = d.name.as_str().into();
                     p.overview = d.overview.clone().unwrap_or_default().into();
                     p.wikipedia = details::wikipedia(&d).into();
-                    let facts = details::person_facts(&d, details::today());
-                    p.facts = model(facts.into_iter().map(|(label, value)| Fact { label: label.into(), value: value.into() }).collect());
+                    let (life, note) = details::life(&d, details::today());
+                    (p.life, p.life_note) = (life.into(), note.into());
                 }
                 Err(e) => ui.set_notice(e.into()),
             }
             if let Some(buf) = photo {
                 p.photo = slint::Image::from_rgb8(buf);
+            }
+            if let Some(t) = tint {
+                (p.hue, p.saturation) = t;
             }
             ui.set_profile(p);
             // Le locandine già scaricate si prendono dalla griglia, le altre le chiedono le card.
@@ -643,8 +656,11 @@ fn open_collection(ui: &AppWindow, id: &str) {
         return;
     };
     let card = ui.get_collections().iter().find(|m| m.id == id).unwrap_or_default();
+    let (hue, saturation) = tint_of(&card.poster);
     ui.set_profile(Profile {
         id: id.into(),
+        hue,
+        saturation,
         name: card.title,
         photo: card.poster,
         overview: overview.into(),

@@ -37,9 +37,14 @@ export struct Profile {
     id: string,
     name: string,
     photo: image,
-    // "Regia · Sceneggiatura · Recitazione"
-    roles: string,
-    facts: [Fact],
+    // come in Detail
+    hue: float,
+    saturation: float,
+    // "Regia · Recitazione · Shawnee, Oklahoma, USA"
+    about: string,
+    // "62 anni" e "18 dicembre 1963"
+    life: string,
+    life-note: string,
     overview: string,
     wikipedia: string,
     loading: bool,
@@ -608,7 +613,71 @@ component Stat inherits Rectangle {
     }
 }
 
-component DetailPage inherits Rectangle {
+// Base della scheda del film e del profilo: colori dalla locandina e misure comuni.
+component TintedPage inherits Rectangle {
+    // saturazione 0: nessun colore dominante, restano i colori dell'app
+    in property <float> hue;
+    in property <float> saturation;
+    property <bool> tinted: root.saturation > 0;
+    // la luminosità è fissa, così i testi si leggono sempre
+    out property <color> tone: root.tinted ? hsv(root.hue, root.saturation, 0.3) : #20232c;
+    out property <color> panel: root.tinted ? hsv(root.hue, root.saturation, 0.44) : #343844;
+    out property <color> low: root.tinted ? hsv(root.hue, root.saturation, 0.1) : Theme.bg;
+    out property <color> soft: #ffffffb8;
+    animate tone, panel, low { duration: 250ms; }
+
+    // a sinistra resta lo spazio per il pulsante Indietro
+    out property <length> side: clamp(root.width * 0.06, 76px, 120px);
+    out property <length> gap: root.width > 1100px ? 48px : 32px;
+    out property <length> poster-w: clamp(root.width * 0.2, 190px, 340px);
+    out property <length> text-w: min(780px, root.width - root.side - root.poster-w - root.gap - 44px);
+    out property <length> title-size: root.width > 1500px ? 52px : 38px;
+
+    background: root.low;
+}
+
+// Immagine grande di scheda e profilo: locandina, o foto tonda.
+component Portrait inherits Rectangle {
+    in property <image> source;
+    in property <bool> round;
+    height: root.round ? root.width : root.width * 1.5;
+    border-radius: root.round ? root.width / 2 : 12px;
+    clip: true;
+    drop-shadow-blur: 32px;
+    drop-shadow-color: #00000099;
+    // foto assente: una sagoma
+    if root.round && root.source.width == 0: Text {
+        text: "\u{e77b}";
+        font-family: "Segoe Fluent Icons";
+        font-size: root.width * 0.4;
+        color: #ffffff50;
+    }
+    // nelle foto tagliate in tondo il viso di solito è poco sopra il centro
+    Image {
+        source: root.source;
+        y: root.round ? -0.12 * root.width : 0px;
+        width: 100%;
+        height: root.width * 1.5;
+        image-fit: cover;
+    }
+}
+
+component BackButton inherits Rectangle {
+    callback clicked();
+    x: 24px;
+    y: 20px;
+    width: 40px;
+    height: 40px;
+    border-radius: 20px;
+    accessible-role: button;
+    accessible-label: "Indietro";
+    accessible-action-default => { root.clicked(); }
+    if ta.has-hover: Rectangle { border-radius: 20px; background: #ffffff30; }
+    Text { text: "←"; color: Theme.text; font-size: 18px; font-weight: 600; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+component DetailPage inherits TintedPage {
     callback find();
     in property <Detail> detail;
     // posizione in `detail.versions`
@@ -623,22 +692,9 @@ component DetailPage inherits Rectangle {
     callback open-detail(string);
     callback open-person(string);
 
-    // Colori della pagina, dalla locandina: la luminosità è fissa, così i testi si leggono sempre.
-    // Senza un colore dominante restano quelli dell'app.
-    property <bool> tinted: root.detail.saturation > 0;
-    property <color> tone: root.tinted ? hsv(root.detail.hue, root.detail.saturation, 0.3) : #20232c;
-    property <color> panel: root.tinted ? hsv(root.detail.hue, root.detail.saturation, 0.44) : #343844;
-    property <color> low: root.tinted ? hsv(root.detail.hue, root.detail.saturation, 0.1) : Theme.bg;
-    property <color> soft: #ffffffb8;
+    hue: root.detail.hue;
+    saturation: root.detail.saturation;
     property <Version> file: root.detail.versions[root.version];
-
-    // a sinistra resta lo spazio per il pulsante Indietro
-    property <length> side: clamp(root.width * 0.06, 76px, 120px);
-    property <length> gap: root.width > 1100px ? 48px : 32px;
-    property <length> poster-w: clamp(root.width * 0.2, 190px, 340px);
-    property <length> text-w: min(780px, root.width - root.side - root.poster-w - root.gap - 44px);
-
-    background: root.low;
 
     // pulsante scelto con la tastiera: 0 il primo (Riprendi o Riproduci), 1 "Dall'inizio"
     property <int> button;
@@ -685,16 +741,7 @@ component DetailPage inherits Rectangle {
 
                     VerticalLayout {
                         alignment: start;
-                        Rectangle {
-                            width: root.poster-w;
-                            height: self.width * 1.5;
-                            border-radius: 12px;
-                            clip: true;
-                            background: root.panel;
-                            drop-shadow-blur: 32px;
-                            drop-shadow-color: #00000099;
-                            Image { source: root.detail.poster; width: 100%; height: 100%; image-fit: cover; }
-                        }
+                        Portrait { width: root.poster-w; source: root.detail.poster; background: root.panel; }
                     }
 
                     VerticalLayout {
@@ -707,7 +754,7 @@ component DetailPage inherits Rectangle {
                             Text {
                                 text: root.detail.title;
                                 color: Theme.text;
-                                font-size: root.width > 1500px ? 52px : 38px;
+                                font-size: root.title-size;
                                 font-weight: 800;
                                 wrap: word-wrap;
                             }
@@ -774,19 +821,7 @@ component DetailPage inherits Rectangle {
                     }
                 }
 
-                Rectangle {
-                    x: 24px;
-                    y: 20px;
-                    width: 40px;
-                    height: 40px;
-                    border-radius: 20px;
-                    background: back-ta.has-hover ? #ffffff40 : root.panel;
-                    accessible-role: AccessibleRole.button;
-                    accessible-label: "Indietro";
-                    accessible-action-default => { root.back(); }
-                    Text { text: "←"; color: Theme.text; font-size: 18px; font-weight: 600; }
-                    back-ta := TouchArea { mouse-cursor: pointer; clicked => { root.back(); } }
-                }
+                BackButton { background: root.panel; clicked => { root.back(); } }
             }
 
             VerticalLayout {
@@ -837,7 +872,7 @@ component DetailPage inherits Rectangle {
     }
 }
 
-component PersonPage inherits Rectangle {
+component PersonPage inherits TintedPage {
     callback find();
     in property <Profile> profile;
     in property <[Movie]> movies;
@@ -845,7 +880,13 @@ component PersonPage inherits Rectangle {
     callback open-url(string);
     callback open-detail(string);
 
-    background: Theme.bg;
+    hue: root.profile.hue;
+    saturation: root.profile.saturation;
+
+    // biografia: altezza da accorciata, se supera quella misura, se è aperta per intero
+    property <length> bio-h: 172px;
+    property <bool> long;
+    property <bool> whole;
 
     // Raccoglie i clic che non toccano nulla, per non farli arrivare alla griglia sotto.
     TouchArea { }
@@ -875,90 +916,93 @@ component PersonPage inherits Rectangle {
         page := VerticalLayout {
             width: sv.visible-width;
 
+            // Intestazione nel colore del film, come nella scheda
             Rectangle {
-                background: @linear-gradient(180deg, #1d1a12 0%, Theme.bg 100%);
+                background: @linear-gradient(180deg, root.tone 0%, root.tone 50%, root.low 100%);
 
                 HorizontalLayout {
-                    padding: 44px;
-                    padding-top: 84px;
-                    spacing: 36px;
+                    padding-left: root.side;
+                    padding-right: 44px;
+                    padding-top: 56px;
+                    padding-bottom: 48px;
+                    spacing: root.gap;
 
-                    Rectangle {
-                        width: 230px;
-                        height: 345px;
-                        border-radius: 10px;
-                        clip: true;
-                        background: Theme.surface;
-                        drop-shadow-blur: 24px;
-                        drop-shadow-color: #00000099;
-                        Image { source: root.profile.photo; width: 100%; height: 100%; image-fit: cover; }
+                    VerticalLayout {
+                        alignment: start;
+                        Portrait {
+                            width: root.poster-w;
+                            source: root.profile.photo;
+                            round: !root.profile.collection;
+                            background: root.panel;
+                        }
                     }
 
                     VerticalLayout {
-                        spacing: 14px;
+                        width: root.text-w;
+                        spacing: 18px;
                         alignment: start;
-                        horizontal-stretch: 1;
 
-                        Text {
-                            text: root.profile.name;
-                            color: Theme.text;
-                            font-size: 36px;
-                            font-weight: 800;
-                            wrap: word-wrap;
-                        }
-                        if root.profile.roles != "": Text { text: root.profile.roles; color: Theme.accent; font-size: 15px; }
-
-                        for f in root.profile.facts: HorizontalLayout {
-                            spacing: 20px;
-                            Text { text: f.label; width: 130px; color: Theme.muted; font-size: 14px; }
+                        VerticalLayout {
+                            spacing: 6px;
                             Text {
-                                text: f.value;
+                                text: root.profile.name;
                                 color: Theme.text;
-                                font-size: 14px;
+                                font-size: root.title-size;
+                                font-weight: 800;
                                 wrap: word-wrap;
-                                horizontal-stretch: 1;
                             }
+                            if root.profile.about != "": Text { text: root.profile.about; color: root.soft; font-size: 15px; wrap: word-wrap; }
                         }
 
-                        if root.profile.wikipedia != "": HorizontalLayout {
+                        HorizontalLayout {
+                            spacing: 10px;
                             alignment: start;
-                            PillButton {
+                            if root.profile.life != "": Stat { value: root.profile.life; label: root.profile.life-note; background: root.panel; }
+                            if root.movies.length > 0: Stat { value: root.movies.length + " film"; label: "Sul server"; background: root.panel; }
+                        }
+
+                        if root.profile.loading: Text { text: "Caricamento..."; color: root.soft; font-size: 16px; }
+                        if !root.profile.loading && !root.profile.collection && root.profile.overview == "": Text {
+                            text: "Nessuna biografia sul server.";
+                            color: root.soft;
+                            font-size: 16px;
+                        }
+                        // Le biografie possono essere lunghissime: accorciate, i film restano in vista.
+                        if root.profile.overview != "": bio := Text {
+                            height: root.whole ? self.preferred-height : min(self.preferred-height, root.bio-h);
+                            text: root.profile.overview;
+                            color: Theme.text;
+                            font-size: 16px;
+                            wrap: word-wrap;
+                            overflow: elide;
+                            init => { root.long = self.preferred-height > root.bio-h; }
+                            changed preferred-height => { root.long = self.preferred-height > root.bio-h; }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 12px;
+                            alignment: start;
+                            if root.long: PillButton {
+                                text: root.whole ? "Mostra meno" : "Leggi tutto";
+                                clicked => { root.whole = !root.whole; }
+                            }
+                            if root.profile.wikipedia != "": PillButton {
                                 text: "Wikipedia";
                                 clicked => { root.open-url(root.profile.wikipedia); }
                             }
                         }
-
-                        if root.profile.loading: Text { text: "Caricamento..."; color: Theme.muted; }
-                        if !root.profile.loading && !root.profile.collection && root.profile.overview == "": Text {
-                            text: "Nessuna biografia sul server.";
-                            color: Theme.muted;
-                            font-size: 15px;
-                        }
-                        Text {
-                            text: root.profile.overview;
-                            color: Theme.text;
-                            font-size: 15px;
-                            wrap: word-wrap;
-                        }
                     }
                 }
 
-                PillButton {
-                    x: 32px;
-                    y: 24px;
-                    width: self.preferred-width;
-                    text: "←  Indietro";
-                    clicked => { root.back(); }
-                }
+                BackButton { background: root.panel; clicked => { root.back(); } }
             }
 
             films := VerticalLayout {
-                padding: 44px;
-                padding-top: 24px;
+                padding-left: root.side;
+                padding-right: root.side;
+                padding-bottom: 44px;
                 spacing: 16px;
-                if root.movies.length > 0: SectionTitle {
-                    text: root.movies.length == 1 ? "1 film sul server" : root.movies.length + " film sul server";
-                }
+                if root.movies.length > 0: SectionTitle { text: "Film"; }
                 grid := MovieGrid {
                     movies: root.movies;
                     clicked(id) => { root.open-detail(id); }
