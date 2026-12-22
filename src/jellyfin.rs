@@ -213,6 +213,8 @@ pub struct UserData {
     /// Film già visto fino in fondo.
     #[serde(default)]
     pub played: bool,
+    /// Ultima visione, ISO 8601 (si ordina come testo).
+    pub last_played_date: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -486,7 +488,7 @@ mod tests {
         let film = movies(&sessione(url), "dev1").unwrap();
         assert_eq!(film.len(), 2);
         assert_eq!(film[0].production_year, Some(1979));
-        assert_eq!(film[0].user_data, Some(UserData { playback_position_ticks: 600000000, played: false }));
+        assert_eq!(film[0].user_data, Some(UserData { playback_position_ticks: 600000000, played: false, last_played_date: None }));
         assert_eq!(film[0].image_tags.get("Primary").map(String::as_str), Some("5c1e"));
         assert_eq!(film[1].run_time_ticks, None);
         assert!(film[1].image_tags.is_empty());

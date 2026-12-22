@@ -367,8 +367,12 @@ pub fn home_rows(items: &[Item]) -> Vec<(String, Vec<usize>)> {
     liked.sort_by(|&a, &b| items[b].community_rating.partial_cmp(&items[a].community_rating).unwrap_or(std::cmp::Ordering::Equal));
     liked.truncate(20);
 
+    // dall'ultimo visto: il primo finisce anche nel banner
+    let mut resume: Vec<usize> = all.clone().filter(|&i| started(i)).collect();
+    resume.sort_by_key(|&i| std::cmp::Reverse(items[i].user_data.as_ref().and_then(|u| u.last_played_date.as_deref())));
+
     let mut rows = vec![
-        ("Continua a guardare".to_string(), all.clone().filter(|&i| started(i)).collect()),
+        ("Continua a guardare".to_string(), resume),
         ("Consigliati".to_string(), liked),
         ("Aggiunti di recente".to_string(), newest(&|it| it.date_created.clone())),
         (
@@ -470,6 +474,18 @@ mod tests {
         // nessun film iniziato: la riga sparisce
         items[1].user_data = None;
         assert_eq!(home_rows(&items)[0].0, "Aggiunti di recente");
+    }
+
+    #[test]
+    fn continua_a_guardare_dall_ultimo_visto() {
+        let started = |date: &str| film(&format!(r#"{{"Id":"x","Name":"x","UserData":{{"PlaybackPositionTicks":1{date}}}}}"#));
+        let items = [
+            started(r#","LastPlayedDate":"2026-12-18T21:00:00.1234567Z""#),
+            // senza data: in fondo
+            started(""),
+            started(r#","LastPlayedDate":"2026-12-21T20:00:00Z""#),
+        ];
+        assert_eq!(home_rows(&items)[0], ("Continua a guardare".to_string(), vec![2, 0, 1]));
     }
 
     #[test]
