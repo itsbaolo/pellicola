@@ -456,6 +456,7 @@ component HomeRow inherits Rectangle {
 }
 
 component DetailPage inherits Rectangle {
+    callback find();
     in property <Detail> detail;
     in property <[Movie]> similar;
     in property <[Row]> collections;
@@ -474,10 +475,8 @@ component DetailPage inherits Rectangle {
     FocusScope {
         init => { self.focus(); }
         key-pressed(e) => {
-            if e.text == Key.Escape {
-                root.back();
-                return accept;
-            }
+            if e.text == Key.Escape { root.back(); return accept; }
+            if e.modifiers.control && e.text == "f" { root.find(); return accept; }
             reject
         }
     }
@@ -661,6 +660,7 @@ component DetailPage inherits Rectangle {
 }
 
 component PersonPage inherits Rectangle {
+    callback find();
     in property <Profile> profile;
     in property <[Movie]> movies;
     callback back();
@@ -674,10 +674,8 @@ component PersonPage inherits Rectangle {
     FocusScope {
         init => { self.focus(); }
         key-pressed(e) => {
-            if e.text == Key.Escape {
-                root.back();
-                return accept;
-            }
+            if e.text == Key.Escape { root.back(); return accept; }
+            if e.modifiers.control && e.text == "f" { root.find(); return accept; }
             reject
         }
     }
@@ -1055,6 +1053,26 @@ export component AppWindow inherits Window {
         sv.content-y = -home.hero-h;
     }
 
+    // Pulsante Indietro, Esc e tasto indietro del mouse. Nel player non fa nulla.
+    public function go-back() {
+        if root.playing { return; }
+        if root.detail-open {
+            root.detail-open = false;
+        } else if root.person-open {
+            root.person-open = false;
+            // Si torna al film da cui si è aperto il profilo, se c'era.
+            if root.person-return != "" { root.open-detail(root.person-return); }
+        }
+    }
+
+    // Ctrl+F, anche da una scheda.
+    function find() {
+        root.detail-open = false;
+        root.person-open = false;
+        search-box.focus();
+        search-box.select-all();
+    }
+
     // Clic su "Pellicola": home con tutte le righe, dall'inizio.
     function go-home() {
         root.detail-open = false;
@@ -1154,7 +1172,17 @@ export component AppWindow inherits Window {
 
     // La libreria resta in vita (nascosta) durante scheda e film, così non perde lo scorrimento.
     Rectangle {
-        visible: root.logged-in && !root.playing && !root.detail-open && !root.person-open;
+        property <bool> shown: root.logged-in && !root.playing && !root.detail-open && !root.person-open;
+        visible: self.shown;
+        // chiusa una scheda o un film i tasti tornano qui
+        changed shown => { if self.shown { keys.focus(); } }
+        // sta sotto a tutto: riceve solo i clic che non toccano nulla
+        keys := FocusScope {
+            key-pressed(e) => {
+                if e.modifiers.control && e.text == "f" { root.find(); return accept; }
+                reject
+            }
+        }
         VerticalLayout {
             HorizontalLayout {
                 padding: 18px;
@@ -1175,7 +1203,7 @@ export component AppWindow inherits Window {
                         clicked => { root.go-home(); }
                     }
                 }
-                LineEdit {
+                search-box := LineEdit {
                     width: 300px;
                     placeholder-text: "Cerca titolo, genere, regista, attore";
                     text <=> root.search;
@@ -1373,7 +1401,8 @@ export component AppWindow inherits Window {
         similar: root.similar;
         collections: root.detail-collections;
         library: root.movies;
-        back => { root.detail-open = false; }
+        find => { root.find(); }
+        back => { root.go-back(); }
         play(id, start) => { root.play(id, start); }
         open-url(url) => { root.open-url(url); }
         open-detail(id) => { root.open-detail(id); }
@@ -1383,13 +1412,8 @@ export component AppWindow inherits Window {
     if root.logged-in && !root.playing && root.person-open && !root.detail-open: PersonPage {
         profile: root.profile;
         movies: root.profile-movies;
-        // Si torna al film da cui si è aperto il profilo, se c'era.
-        back => {
-            root.person-open = false;
-            if root.person-return != "" {
-                root.open-detail(root.person-return);
-            }
-        }
+        find => { root.find(); }
+        back => { root.go-back(); }
         open-url(url) => { root.open-url(url); }
         open-detail(id) => { root.open-detail(id); }
     }

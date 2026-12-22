@@ -9,6 +9,7 @@ mod video;
 
 use jellyfin::TICKS_PER_SEC;
 use player::End;
+use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event};
 use slint::{Model, ModelRc, Rgb8Pixel, SharedPixelBuffer, SharedString, VecModel};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -754,6 +755,16 @@ fn main() -> Result<(), slint::PlatformError> {
         if let Err(e) = open_url(&url) {
             weak.unwrap().set_notice(e.into());
         }
+    });
+
+    // Tasto indietro del mouse: da Slint lo riceverebbe solo l'elemento sotto il cursore.
+    let weak = ui.as_weak();
+    ui.window().on_winit_window_event(move |_, e| {
+        if matches!(e, event::WindowEvent::MouseInput { state: event::ElementState::Pressed, button: event::MouseButton::Back, .. }) {
+            weak.unwrap().invoke_go_back();
+            return EventResult::PreventDefault;
+        }
+        EventResult::Propagate
     });
 
     let video = video::install(&ui);
