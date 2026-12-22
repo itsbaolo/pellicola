@@ -15,6 +15,8 @@ export struct Movie {
     played: bool,
     // titolo, generi e regia, già in minuscolo e senza accenti
     search: string,
+    // locandina di una collezione, non di un film
+    collection: bool,
 }
 
 export struct Fact {
@@ -73,6 +75,71 @@ export struct Detail {
 // Le card chiedono la loro locandina quando nascono, cioè quando arrivano vicino allo schermo.
 export global Posters {
     callback want(id: string);
+    // menu del tasto destro; `mark` azzera sempre il punto di ripresa
+    callback play(id: string, start: float);
+    callback mark(id: string, played: bool);
+}
+
+// Voce di un menu (account e locandine).
+component MenuRow inherits Rectangle {
+    in property <string> text;
+    in property <color> text-color: Theme.text;
+    callback clicked();
+    height: 40px;
+    border-radius: 8px;
+    background: ta.has-hover ? #ffffff17 : transparent;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    Text { x: 12px; text: root.text; color: root.text-color; font-weight: 600; vertical-alignment: center; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// Menu del tasto destro sulla locandina di un film (le collezioni non lo hanno).
+component MovieMenu {
+    in property <Movie> movie;
+    x: 0;
+    y: 0;
+    width: 0;
+    height: 0;
+
+    public function open(e: PointerEvent, at-x: length, at-y: length) {
+        if e.kind == PointerEventKind.down && e.button == PointerEventButton.right && !root.movie.collection {
+            // il menu si apre dove sta questo elemento
+            root.x = at-x;
+            root.y = at-y;
+            menu.show();
+        }
+    }
+
+    menu := PopupWindow {
+        x: 0;
+        y: 0;
+        width: 270px;
+        Rectangle {
+            background: Theme.surface;
+            border-radius: 12px;
+            border-width: 1px;
+            border-color: #ffffff20;
+            drop-shadow-blur: 18px;
+            drop-shadow-color: #00000090;
+            VerticalLayout {
+                padding: 6px;
+                MenuRow {
+                    text: root.movie.position > 0 ? "Riprendi" : "Guarda";
+                    clicked => { Posters.play(root.movie.id, root.movie.position); }
+                }
+                MenuRow {
+                    text: root.movie.played ? "Segna come non visto" : "Segna come visto";
+                    clicked => { Posters.mark(root.movie.id, !root.movie.played); }
+                }
+                if root.movie.position > 0: MenuRow {
+                    text: "Rimuovi da Continua a guardare";
+                    clicked => { Posters.mark(root.movie.id, root.movie.played); }
+                }
+            }
+        }
+    }
 }
 
 component Chip inherits Rectangle {
@@ -119,7 +186,9 @@ component MovieCard inherits Rectangle {
     ta := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
+        pointer-event(e) => { menu.open(e, self.mouse-x, self.mouse-y); }
     }
+    menu := MovieMenu { movie: root.movie; }
     VerticalLayout {
         spacing: 6px;
         Rectangle {
@@ -307,7 +376,12 @@ component PosterCard inherits Rectangle {
         background: Theme.accent;
     }
     if root.movie.played: SeenBadge { }
-    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+        pointer-event(e) => { menu.open(e, self.mouse-x, self.mouse-y); }
+    }
+    menu := MovieMenu { movie: root.movie; }
 }
 
 // Riga che scorre in orizzontale: frecce ai bordi e rotella orizzontale (o touchpad).
@@ -727,21 +801,6 @@ component ChipButton inherits Rectangle {
     ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
-// Una voce del menu dell'account.
-component AccountRow inherits Rectangle {
-    in property <string> text;
-    in property <color> text-color: Theme.text;
-    callback clicked();
-    height: 40px;
-    border-radius: 8px;
-    background: ta.has-hover ? #ffffff17 : transparent;
-    accessible-role: button;
-    accessible-label: root.text;
-    accessible-action-default => { root.clicked(); }
-    Text { x: 12px; text: root.text; color: root.text-color; font-weight: 600; vertical-alignment: center; }
-    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
-}
-
 component Chips inherits Rectangle {
     in property <[Row]> rows;
     in property <int> sel;
@@ -1137,8 +1196,8 @@ export component AppWindow inherits Window {
                             drop-shadow-color: #00000090;
                             VerticalLayout {
                                 padding: 6px;
-                                AccountRow { text: "Aggiorna libreria"; clicked => { root.refresh(); } }
-                                AccountRow { text: "Esci"; text-color: Theme.danger; clicked => { root.logout(); } }
+                                MenuRow { text: "Aggiorna libreria"; clicked => { root.refresh(); } }
+                                MenuRow { text: "Esci"; text-color: Theme.danger; clicked => { root.logout(); } }
                                 Rectangle { height: 13px; Rectangle { height: 1px; background: #ffffff20; } }
                                 HorizontalLayout {
                                     padding-left: 12px;

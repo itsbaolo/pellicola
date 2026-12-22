@@ -28,6 +28,7 @@ fn to_movie(it: &jellyfin::Item) -> Movie {
         duration: (it.run_time_ticks.unwrap_or(0) as f64 / TICKS_PER_SEC) as f32,
         played: it.user_data.as_ref().is_some_and(|u| u.played),
         search: details::search_key(it).into(),
+        collection: false,
     }
 }
 
@@ -45,12 +46,12 @@ fn find_movie(ui: &AppWindow, id: &str) -> Option<Movie> {
     ui.get_movies().iter().find(|m| m.id == id)
 }
 
-/// Mette la locandina nelle card di quel film, ovunque siano mostrate (le righe della home usano `movies`).
-fn apply_poster(ui: &AppWindow, id: &str, poster: &slint::Image) {
+/// Cambia le card di quel film, ovunque siano mostrate (le righe della home usano `movies`).
+fn update_cards(ui: &AppWindow, id: &str, change: impl Fn(&mut Movie)) {
     for model in [ui.get_movies(), ui.get_collections(), ui.get_similar(), ui.get_profile_movies()] {
         for i in 0..model.row_count() {
             if let Some(mut m) = model.row_data(i).filter(|m| m.id == id) {
-                m.poster = poster.clone();
+                change(&mut m);
                 model.set_row_data(i, m);
             }
         }
@@ -79,7 +80,10 @@ fn start_posters(ui: &AppWindow) {
                 };
                 let buf = posters::load(&dir, &id, &tag, download, decode);
                 let sent = weak.upgrade_in_event_loop(move |ui| match buf {
-                    Some(buf) => apply_poster(&ui, &id, &slint::Image::from_rgb8(buf)),
+                    Some(buf) => {
+                        let poster = slint::Image::from_rgb8(buf);
+                        update_cards(&ui, &id, |m| m.poster = poster.clone());
+                    }
                     // Non arrivata: si riprova la prossima volta che la card compare.
                     None => POSTER_TAGS.with_borrow_mut(|t| {
                         t.insert(id, tag);
@@ -195,7 +199,7 @@ fn load_movies(ui: &AppWindow) {
                 };
                 let card = |it: &jellyfin::Item| Movie { poster: poster(&it.id), ..to_movie(it) };
                 let movies: Vec<Movie> = items.iter().map(card).collect();
-                let covers: Vec<Movie> = collections.iter().map(|c| card(&c.info)).collect();
+                let covers: Vec<Movie> = collections.iter().map(|c| Movie { collection: true, ..card(&c.info) }).collect();
                 // Film senza locandina sul server: nessun tag, resta il riquadro con il titolo.
                 POSTER_TAGS.set(
                     items
@@ -251,6 +255,28 @@ fn load_movies(ui: &AppWindow) {
         {
             let _ = weak.upgrade_in_event_loop(move |ui| ui.set_hero_image(slint::Image::from_rgb8(buf)));
         }
+    });
+}
+
+/// Menu delle locandine: segna il film come visto o no e lo toglie da "Continua a guardare".
+fn mark(ui: &AppWindow, id: &str, played: bool) {
+    let Some(s) = jellyfin::load_session() else { return };
+    ui.set_notice("".into());
+    let id = id.to_string();
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let done = jellyfin::set_watched(&s, &jellyfin::device_id(), &id, played);
+        let _ = weak.upgrade_in_event_loop(move |ui| match done {
+            Ok(()) => {
+                update_cards(&ui, &id, |m| {
+                    m.position = 0.0;
+                    m.played = played;
+                });
+                // rifà le righe della home e il banner
+                load_movies(&ui);
+            }
+            Err(e) => ui.set_notice(e.into()),
+        });
     });
 }
 
@@ -668,6 +694,12 @@ fn main() -> Result<(), slint::PlatformError> {
 
     let weak = ui.as_weak();
     ui.on_open_person(move |id| open_person(&weak.unwrap(), &id));
+
+    let weak = ui.as_weak();
+    ui.global::<Posters>().on_mark(move |id, played| mark(&weak.unwrap(), &id, played));
+
+    let weak = ui.as_weak();
+    ui.global::<Posters>().on_play(move |id, start| weak.unwrap().invoke_play(id, start));
 
     let weak = ui.as_weak();
     ui.on_open_collection(move |id| open_collection(&weak.unwrap(), &id));

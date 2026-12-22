@@ -367,6 +367,22 @@ pub fn report_playback(s: &Session, device_id: &str, id: &str, ticks: i64, event
     }
 }
 
+/// Segna un film come visto o no e azzera il punto di ripresa. Con lo stesso `played` di prima
+/// lo toglie solo da "Continua a guardare": data e numero di visioni restano.
+pub fn set_watched(s: &Session, device_id: &str, id: &str, played: bool) -> Result<(), String> {
+    let resp = http_client()?
+        .post(format!("{}/Users/{}/Items/{id}/UserData", s.server_url, s.user_id))
+        .header("Authorization", auth_header(device_id, Some(&s.token)))
+        .json(&serde_json::json!({ "PlaybackPositionTicks": 0, "Played": played }))
+        .send()
+        .map_err(|e| format!("Server non raggiungibile: {e}"))?;
+    if resp.status().is_success() {
+        Ok(())
+    } else {
+        Err(format!("Il server ha risposto con l'errore {}", resp.status().as_u16()))
+    }
+}
+
 // --- Archiviazione nel Gestore credenziali di Windows ---
 
 fn entry(name: &str) -> Option<keyring::Entry> {
@@ -592,6 +608,20 @@ mod tests {
         assert!(req.starts_with("POST /Sessions/Playing/Stopped"));
         assert!(req.contains(r#""ItemId":"m1""#));
         assert!(req.contains(r#""PositionTicks":1234"#));
+    }
+
+    #[test]
+    fn segna_visto_e_azzera_ripresa() {
+        let (url, server) = fake_server("200 OK", "{}");
+        set_watched(&sessione(url), "dev1", "m1", true).unwrap();
+        let req = server.join().unwrap();
+        assert!(req.starts_with("POST /Users/u1/Items/m1/UserData"));
+        assert!(req.contains(r#""PlaybackPositionTicks":0"#));
+        assert!(req.contains(r#""Played":true"#));
+
+        let (url, server) = fake_server("403 Forbidden", "");
+        assert!(set_watched(&sessione(url), "dev1", "m1", false).unwrap_err().contains("403"));
+        server.join().unwrap();
     }
 
     #[test]
