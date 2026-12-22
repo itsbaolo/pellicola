@@ -14,6 +14,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, mpsc};
+use std::time::{Duration, Instant};
 
 slint::include_modules!();
 
@@ -155,15 +156,42 @@ fn home_rows(rows: Vec<(String, Vec<usize>)>) -> Vec<Row> {
         .collect()
 }
 
-/// Collezioni del server con almeno due film.
-fn load_collections(s: &jellyfin::Session, dev: &str, library: &[jellyfin::Item]) -> Result<Vec<details::Collection>, String> {
-    let mut found = Vec::new();
-    // shortcut: una richiesta per collezione, in fila (circa 10 ms l'una in casa): da fare insieme se diventano decine
-    for info in jellyfin::collections(s, dev)? {
-        let films = jellyfin::collection_movies(s, dev, &info.id)?;
-        found.extend(details::collection(info, &films, library));
+/// Quanto la home aspetta le collezioni prima di comparire senza.
+const COLLECTIONS_WAIT: Duration = Duration::from_secs(3);
+
+/// Collezioni del server con almeno due film. Con un errore restano quelle arrivate, e l'errore si restituisce a parte.
+fn load_collections(
+    s: &jellyfin::Session,
+    dev: &str,
+    library: &[jellyfin::Item],
+    wait: Duration,
+) -> (Vec<details::Collection>, Option<String>) {
+    let (tx, rx) = mpsc::channel();
+    let (s, dev) = (s.clone(), dev.to_string());
+    std::thread::spawn(move || match jellyfin::collections(&s, &dev) {
+        // shortcut: una richiesta per collezione, in fila (circa 10 ms l'una in casa): da fare insieme se diventano decine
+        Ok(all) => {
+            for info in all {
+                let films = jellyfin::collection_movies(&s, &dev, &info.id);
+                if tx.send(films.map(|f| (info, f))).is_err() {
+                    return; // attesa finita
+                }
+            }
+        }
+        Err(e) => {
+            let _ = tx.send(Err(e));
+        }
+    });
+    let end = Instant::now() + wait;
+    let (mut found, mut error) = (Vec::new(), None);
+    loop {
+        match rx.recv_timeout(end.saturating_duration_since(Instant::now())) {
+            Ok(Ok((info, films))) => found.extend(details::collection(info, &films, library)),
+            Ok(Err(e)) => error = Some(e),
+            Err(mpsc::RecvTimeoutError::Disconnected) => return (found, error),
+            Err(mpsc::RecvTimeoutError::Timeout) => return (found, Some(jellyfin::NO_ANSWER.into())),
+        }
     }
-    Ok(found)
 }
 
 /// Una riga per ogni collezione di cui il film fa parte, con gli altri film.
@@ -186,7 +214,7 @@ fn load_movies(ui: &AppWindow) {
     std::thread::spawn(move || {
         let dev = jellyfin::device_id();
         let items = jellyfin::movies(&s, &dev);
-        let collections = items.as_deref().map_or(Ok(Vec::new()), |v| load_collections(&s, &dev, v));
+        let (collections, missing) = items.as_deref().map(|v| load_collections(&s, &dev, v, COLLECTIONS_WAIT)).unwrap_or_default();
         let rows = items.as_deref().map(details::home_rows).unwrap_or_default();
         let genres = items.as_deref().map(details::genres).unwrap_or_default();
         // Film in evidenza: il primo della prima riga (iniziato, altrimenti consigliato). I Top 10 possono essere già visti.
@@ -196,10 +224,9 @@ fn load_movies(ui: &AppWindow) {
             Ok(items) => {
                 ui.set_status(format!("{} film", items.len()).into());
                 PEOPLE.set(index_people(&items));
-                let collections = collections.unwrap_or_else(|e| {
-                    ui.set_notice(e.into());
-                    Vec::new()
-                });
+                if let Some(e) = missing {
+                    ui.set_notice(format!("Non tutte le collezioni sono state caricate: {e}").into());
+                }
                 // Le locandine già scaricate restano: dopo un film l'elenco si ricarica.
                 let poster = |id: &str| {
                     ui.get_movies().iter().chain(ui.get_collections().iter()).find(|m| m.id == id).map(|m| m.poster).unwrap_or_default()
@@ -254,14 +281,16 @@ fn load_movies(ui: &AppWindow) {
                 ui.set_detail_collections(film_collections(&ui.get_detail().id, &all));
                 ui.set_movies(all);
             }
-            Err(e) => match ui.get_movies().row_count() {
-                0 => ui.set_status(e.into()),
-                // I film di prima restano: l'errore va nell'avviso, che si vede anche con la pagina scorsa.
-                n => {
-                    ui.set_status(format!("{n} film").into());
-                    ui.set_notice(e.into());
+            Err(e) => {
+                match ui.get_movies().row_count() {
+                    0 => ui.set_status(e.into()),
+                    // I film di prima restano: l'errore va nell'avviso, che si vede anche con la pagina scorsa.
+                    n => {
+                        ui.set_status(format!("{n} film").into());
+                        ui.set_notice(e.into());
+                    }
                 }
-            },
+            }
         });
         if let Some(id) = hero
             && let Some(buf) = jellyfin::image(&s, &dev, &id, "Backdrop", 1280).ok().and_then(|b| decode(&b))
@@ -288,7 +317,7 @@ fn mark(ui: &AppWindow, id: &str, played: bool) {
                 // rifà le righe della home e il banner
                 load_movies(&ui);
             }
-            Err(e) => ui.set_notice(e.into()),
+            Err(e) => ui.set_notice(format!("Film non aggiornato: {e}").into()),
         });
     });
 }
@@ -920,4 +949,58 @@ fn main() -> Result<(), slint::PlatformError> {
         let _ = thread.join();
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+
+    /// Server finto con tre collezioni da due film: la seconda dà errore, la terza risponde dopo `slow`.
+    fn fake_collections(slow: Duration) -> jellyfin::Session {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let server_url = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for mut c in listener.incoming().flatten() {
+                let mut buf = [0; 4096];
+                let n = c.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                let (status, body) = if req.contains("IncludeItemTypes=BoxSet") {
+                    ("200 OK", r#"{"Items":[{"Id":"c1","Name":"Uno"},{"Id":"c2","Name":"Due"},{"Id":"c3","Name":"Tre"}]}"#)
+                } else if req.contains("ParentId=c2") {
+                    ("500 Internal Server Error", "")
+                } else {
+                    if req.contains("ParentId=c3") {
+                        std::thread::sleep(slow);
+                    }
+                    ("200 OK", r#"{"Items":[{"Id":"a","Name":"A"},{"Id":"b","Name":"B"}]}"#)
+                };
+                let _ = write!(
+                    c,
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        jellyfin::Session { server_url, user_id: "u1".into(), user_name: "U".into(), token: "t".into() }
+    }
+
+    #[test]
+    fn collezioni_arrivate_restano_con_errori_e_attese() {
+        let film = |id: &str| serde_json::from_str(&format!(r#"{{"Id":"{id}","Name":"{id}"}}"#)).unwrap();
+        let library: Vec<jellyfin::Item> = vec![film("a"), film("b")];
+        let names = |v: Vec<details::Collection>| v.into_iter().map(|c| c.info.name).collect::<Vec<_>>();
+
+        let (found, error) = load_collections(&fake_collections(Duration::ZERO), "dev1", &library, Duration::from_secs(10));
+        assert_eq!(names(found), ["Uno", "Tre"]);
+        assert!(error.unwrap().contains("500"));
+
+        // la terza non arriva in tempo: non si aspetta oltre
+        let slow = fake_collections(Duration::from_secs(5));
+        let start = Instant::now();
+        let (found, error) = load_collections(&slow, "dev1", &library, Duration::from_secs(1));
+        assert_eq!(names(found), ["Uno"]);
+        assert_eq!(error.unwrap(), jellyfin::NO_ANSWER);
+        assert!(start.elapsed() < Duration::from_secs(3));
+    }
 }
