@@ -300,6 +300,25 @@ pub fn person_movies(s: &Session, device_id: &str, id: &str) -> Result<Vec<Item>
     Ok(r.items)
 }
 
+/// Collezioni del server (BoxSet), per nome: solo i dati, i film li dà `collection_movies`.
+pub fn collections(s: &Session, device_id: &str) -> Result<Vec<Item>, String> {
+    let path =
+        format!("/Users/{}/Items?IncludeItemTypes=BoxSet&Recursive=true&SortBy=SortName&Fields=Overview", s.user_id);
+    let r: ItemsResponse = get(s, device_id, &path)?.json().map_err(|e| format!("Risposta non valida: {e}"))?;
+    Ok(r.items)
+}
+
+/// Film di una collezione, in ordine di uscita.
+pub fn collection_movies(s: &Session, device_id: &str, id: &str) -> Result<Vec<Item>, String> {
+    let path = format!(
+        "/Users/{}/Items?ParentId={id}&IncludeItemTypes=Movie&Recursive=true&CollapseBoxSetItems=false\
+         &SortBy=PremiereDate,SortName",
+        s.user_id
+    );
+    let r: ItemsResponse = get(s, device_id, &path)?.json().map_err(|e| format!("Risposta non valida: {e}"))?;
+    Ok(r.items)
+}
+
 /// Immagine JPEG ridotta lato server: `kind` è Primary (locandina) o Backdrop (sfondo).
 pub fn image(s: &Session, device_id: &str, id: &str, kind: &str, max_width: u32) -> Result<Vec<u8>, String> {
     let path = format!("/Items/{id}/Images/{kind}?maxWidth={max_width}&quality=85&format=Jpg");
@@ -523,6 +542,19 @@ mod tests {
         let req = server.join().unwrap();
         assert!(req.contains("PersonIds=p1&IncludeItemTypes=Movie"));
         assert!(req.contains("CollapseBoxSetItems=false"));
+    }
+
+    #[test]
+    fn collezioni_e_loro_film() {
+        let (url, server) = fake_server("200 OK", r#"{"Items":[{"Id":"c1","Name":"Matrix - Collezione","Type":"BoxSet"}]}"#);
+        assert_eq!(collections(&sessione(url), "dev1").unwrap()[0].id, "c1");
+        assert!(server.join().unwrap().contains("IncludeItemTypes=BoxSet"));
+
+        let (url, server) = fake_server("200 OK", r#"{"Items":[{"Id":"m1","Name":"Matrix Reloaded"}]}"#);
+        assert_eq!(collection_movies(&sessione(url), "dev1", "c1").unwrap()[0].id, "m1");
+        let req = server.join().unwrap();
+        assert!(req.contains("ParentId=c1&IncludeItemTypes=Movie"));
+        assert!(req.contains("SortBy=PremiereDate"));
     }
 
     #[test]

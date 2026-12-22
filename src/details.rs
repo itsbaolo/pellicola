@@ -344,6 +344,21 @@ fn group<K: PartialEq>(groups: &mut Vec<(K, Vec<usize>)>, key: K, i: usize) {
     }
 }
 
+/// Collezione del server, con gli indici dei suoi film dentro l'elenco della libreria.
+pub struct Collection {
+    pub info: Item,
+    pub films: Vec<usize>,
+}
+
+/// Collezione da mostrare, senza " - Collezione" nel nome. Con meno di due film in libreria: niente.
+pub fn collection(mut info: Item, films: &[Item], library: &[Item]) -> Option<Collection> {
+    let films: Vec<usize> = films.iter().filter_map(|f| library.iter().position(|it| it.id == f.id)).collect();
+    if let Some(name) = info.name.strip_suffix(" - Collezione") {
+        info.name = name.into();
+    }
+    (films.len() >= 2).then_some(Collection { info, films })
+}
+
 /// Righe della home come (titolo, indici dentro `items`), nell'ordine:
 /// Continua a guardare, Consigliati (i più votati tra i non visti), Aggiunti di recente, Ultime uscite,
 /// Non ancora visti, un genere per riga (almeno 5 film, dal più numeroso), un decennio per riga
@@ -474,6 +489,18 @@ mod tests {
         // nessun film iniziato: la riga sparisce
         items[1].user_data = None;
         assert_eq!(home_rows(&items)[0].0, "Aggiunti di recente");
+    }
+
+    #[test]
+    fn collezione_con_almeno_due_film() {
+        let item = |id: &str, name: &str| film(&format!(r#"{{"Id":"{id}","Name":"{name}"}}"#));
+        let library = [item("a", "A"), item("b", "B"), item("c", "C")];
+        // l'ordine è quello della collezione; un film che non è in libreria non conta
+        let c = collection(item("x", "Matrix - Collezione"), &[item("c", "C"), item("z", "Z"), item("a", "A")], &library).unwrap();
+        assert_eq!(c.info.name, "Matrix");
+        assert_eq!(c.films, [2, 0]);
+        assert_eq!(collection(item("g", "Studio Ghibli"), &library, &library).unwrap().info.name, "Studio Ghibli");
+        assert!(collection(item("y", "Dune"), &[item("a", "A"), item("z", "Z")], &library).is_none());
     }
 
     #[test]

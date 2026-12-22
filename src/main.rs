@@ -145,6 +145,29 @@ fn home_rows(rows: Vec<(String, Vec<usize>)>) -> Vec<Row> {
         .collect()
 }
 
+/// Collezioni del server con almeno due film.
+fn load_collections(s: &jellyfin::Session, dev: &str, library: &[jellyfin::Item]) -> Result<Vec<details::Collection>, String> {
+    let mut found = Vec::new();
+    // shortcut: una richiesta per collezione, in fila (circa 10 ms l'una in casa): da fare insieme se diventano decine
+    for info in jellyfin::collections(s, dev)? {
+        let films = jellyfin::collection_movies(s, dev, &info.id)?;
+        found.extend(details::collection(info, &films, library));
+    }
+    Ok(found)
+}
+
+/// Una riga per ogni collezione di cui il film fa parte, con gli altri film.
+fn film_collections(id: &str, movies: &ModelRc<Movie>) -> ModelRc<Row> {
+    let Some(film) = movies.iter().position(|m| m.id == id) else { return ModelRc::default() };
+    COLLECTIONS.with_borrow(|all| {
+        let rows = all.iter().filter(|c| c.films.contains(&film)).map(|c| {
+            let others = model(c.films.iter().filter(|&&i| i != film).map(|&i| i as i32).collect());
+            Row { title: format!("Fa parte di: {}", c.info.name).into(), idx: others.clone(), all: others }
+        });
+        model(rows.collect())
+    })
+}
+
 /// Scarica l'elenco dei film e lo sfondo del banner; le locandine le chiedono le card (`start_posters`).
 fn load_movies(ui: &AppWindow) {
     let Some(s) = jellyfin::load_session() else { return };
@@ -153,6 +176,7 @@ fn load_movies(ui: &AppWindow) {
     std::thread::spawn(move || {
         let dev = jellyfin::device_id();
         let items = jellyfin::movies(&s, &dev);
+        let collections = items.as_deref().map_or(Ok(Vec::new()), |v| load_collections(&s, &dev, v));
         let rows = items.as_deref().map(details::home_rows).unwrap_or_default();
         // Film in evidenza: il primo della prima riga (iniziato, altrimenti consigliato).
         let hero_i = rows.first().and_then(|(_, v)| v.first().copied());
@@ -161,6 +185,10 @@ fn load_movies(ui: &AppWindow) {
             Ok(items) => {
                 ui.set_status(format!("{} film", items.len()).into());
                 PEOPLE.set(index_people(&items));
+                COLLECTIONS.set(collections.unwrap_or_else(|e| {
+                    ui.set_notice(e.into());
+                    Vec::new()
+                }));
                 // Le locandine già scaricate restano: dopo un film l'elenco si ricarica.
                 let poster = |id: &str| find_movie(&ui, id).map(|m| m.poster).unwrap_or_default();
                 let movies: Vec<Movie> = items.iter().map(|it| Movie { poster: poster(&it.id), ..to_movie(it) }).collect();
@@ -193,6 +221,8 @@ fn load_movies(ui: &AppWindow) {
                 }
                 let all = model(movies);
                 ui.set_shown(shown_model(&ui, all.clone()));
+                // gli indici possono essere cambiati: vale anche per la scheda aperta
+                ui.set_detail_collections(film_collections(&ui.get_detail().id, &all));
                 ui.set_movies(all);
             }
             Err(e) => match ui.get_movies().row_count() {
@@ -227,6 +257,7 @@ fn open_detail(ui: &AppWindow, id: &str) {
         ..Default::default()
     });
     ui.set_similar(ModelRc::default());
+    ui.set_detail_collections(film_collections(id, &ui.get_movies()));
     ui.set_notice("".into());
     ui.set_detail_open(true);
 
@@ -285,6 +316,8 @@ thread_local! {
     static POSTER_TAGS: RefCell<HashMap<String, String>> = RefCell::default();
     /// Foto delle persone già scaricate (thread dell'interfaccia): la ricerca le richiede a ogni tasto.
     static PHOTOS: RefCell<HashMap<String, slint::Image>> = RefCell::default();
+    /// Collezioni mostrate: gli indici seguono `movies`, si aggiornano insieme.
+    static COLLECTIONS: RefCell<Vec<details::Collection>> = RefCell::default();
     /// Registi, sceneggiatori e attori dei film della libreria.
     static PEOPLE: RefCell<Vec<Known>> = RefCell::default();
 }
@@ -563,6 +596,7 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.set_shown(ModelRc::default());
         ui.set_people(ModelRc::default());
         PEOPLE.set(Vec::new());
+        COLLECTIONS.set(Vec::new());
         ui.set_search(SharedString::new());
         ui.set_detail_open(false);
         ui.set_person_open(false);
