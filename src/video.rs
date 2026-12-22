@@ -34,6 +34,7 @@ const GL_INIT_PARAMS: c_int = 2;
 const GL_FBO: c_int = 3;
 const FLIP_Y: c_int = 4;
 const BLOCK_FOR_TARGET_TIME: c_int = 12;
+const SKIP_RENDERING: c_int = 13;
 
 fn param<T>(kind: c_int, value: &mut T) -> Param {
     Param { kind, data: value as *mut T as *mut c_void }
@@ -46,6 +47,18 @@ fn end() -> Param {
 /// Contesto di disegno di mpv: si usa e si libera solo nel notifier.
 struct Context(RawHandle);
 unsafe impl Send for Context {}
+
+impl Context {
+    fn free(self, lib: &player::Lib) {
+        // Ritira l'ultimo fotogramma senza disegnarlo: mpv lo aspetterebbe per 200 ms, e `render_free` con lui.
+        let (mut skip, mut block): (c_int, c_int) = (1, 0);
+        let mut params = [param(SKIP_RENDERING, &mut skip), param(BLOCK_FOR_TARGET_TIME, &mut block), end()];
+        unsafe {
+            (lib.render_render)(self.0, params.as_mut_ptr());
+            (lib.render_free)(self.0);
+        }
+    }
+}
 
 enum Stage {
     Idle,
@@ -122,7 +135,7 @@ pub fn install(ui: &AppWindow) -> Result<(), slint::SetRenderingNotifierError> {
             RenderingState::RenderingTeardown => {
                 v.finish_closing();
                 if let (Stage::Running(ctx), Ok(lib)) = (std::mem::replace(&mut v.stage, Stage::Idle), player::lib()) {
-                    unsafe { (lib.render_free)(ctx.0) };
+                    ctx.free(lib);
                 }
             }
             _ => {}
@@ -133,7 +146,7 @@ pub fn install(ui: &AppWindow) -> Result<(), slint::SetRenderingNotifierError> {
 impl Video {
     fn finish_closing(&mut self) {
         if let (Some((ctx, h)), Ok(lib)) = (self.closing.take(), player::lib()) {
-            unsafe { (lib.render_free)(ctx.0) };
+            ctx.free(lib);
             // può metterci qualche istante: fuori dal thread dell'interfaccia
             std::thread::spawn(move || h.destroy());
         }
