@@ -105,6 +105,47 @@ fn decode(bytes: &[u8]) -> Option<SharedPixelBuffer<Rgb8Pixel>> {
     Some(SharedPixelBuffer::clone_from_slice(img.as_raw(), img.width(), img.height()))
 }
 
+/// Prepara le anteprime della barra: un thread scarica le griglie che servono e ne ritaglia una alla volta.
+/// Finisce quando `PREVIEWS` passa a un altro film o si svuota.
+fn start_previews(ui: &AppWindow, s: jellyfin::Session, id: String, version: String, t: jellyfin::Trickplay) {
+    let (tx, rx) = mpsc::channel::<f32>();
+    PREVIEWS.set(Some(tx));
+    ui.global::<Playback>().set_preview_ratio(t.width as f32 / t.height.max(1) as f32);
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let show = |img: Option<SharedPixelBuffer<Rgb8Pixel>>| {
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                ui.global::<Playback>().set_preview(img.map(slint::Image::from_rgb8).unwrap_or_default());
+            });
+        };
+        let mut grids: Vec<(u32, image::RgbImage)> = Vec::new();
+        let mut last = None;
+        while let Ok(seconds) = rx.recv() {
+            // il mouse corre: conta solo l'ultimo punto
+            let place = t.locate(rx.try_iter().last().unwrap_or(seconds));
+            if place == last {
+                continue;
+            }
+            last = place;
+            let Some((grid, x, y)) = place else { continue };
+            if !grids.iter().any(|(n, _)| *n == grid) {
+                // meglio un riquadro vuoto che l'anteprima di un altro punto
+                show(None);
+                let jpeg = jellyfin::previews(&s, &jellyfin::device_id(), &id, &version, t.width, grid).ok();
+                let Some(img) = jpeg.and_then(|b| image::load_from_memory(&b).ok()) else { continue };
+                // una griglia aperta occupa circa 17 MB
+                if grids.len() == 3 {
+                    grids.remove(0);
+                }
+                grids.push((grid, img.to_rgb8()));
+            }
+            let Some((_, img)) = grids.iter().find(|(n, _)| *n == grid) else { continue };
+            let cut = image::imageops::crop_imm(img, x, y, t.width, t.height).to_image();
+            show(Some(SharedPixelBuffer::clone_from_slice(cut.as_raw(), cut.width(), cut.height())));
+        }
+    });
+}
+
 fn resume_label(position: f32) -> SharedString {
     if position > 0.0 { format!("Riprendi da {}", details::clock(position as f64)).into() } else { SharedString::new() }
 }
@@ -411,6 +452,8 @@ thread_local! {
     static POSTER_TAGS: RefCell<HashMap<String, String>> = RefCell::default();
     /// Foto delle persone già scaricate (thread dell'interfaccia): la ricerca le richiede a ogni tasto.
     static PHOTOS: RefCell<HashMap<String, slint::Image>> = RefCell::default();
+    /// Secondi di cui la barra del player vuole l'anteprima, se il film in corso le ha.
+    static PREVIEWS: RefCell<Option<mpsc::Sender<f32>>> = RefCell::default();
     /// Collezioni mostrate: gli indici seguono `movies`, si aggiornano insieme.
     static COLLECTIONS: RefCell<Vec<details::Collection>> = RefCell::default();
     /// Registi, sceneggiatori e attori dei film della libreria.
@@ -625,6 +668,7 @@ fn open_url(url: &str) -> Result<(), String> {
 }
 
 fn leave_player(ui: &AppWindow) {
+    PREVIEWS.set(None);
     ui.set_playing(false);
     ui.window().set_fullscreen(false);
 }
@@ -866,6 +910,8 @@ fn main() -> Result<(), slint::PlatformError> {
         bar.set_picture("".into());
         bar.set_decoder("".into());
         bar.set_dropped(0);
+        PREVIEWS.set(None);
+        bar.set_preview_ratio(0.0);
         bar.set_audio_delay(0.0);
         bar.set_subtitle_delay(0.0);
         // capitoli e tracce del film di prima
@@ -896,7 +942,11 @@ fn main() -> Result<(), slint::PlatformError> {
                         it.choose(version);
                         let (meta, overview) = (meta(&it), it.overview.clone().unwrap_or_default());
                         let picture = details::picture(&it);
+                        let previews = it.previews().map(|t| (s.clone(), id.clone(), it.media_sources[0].id.clone(), t.clone()));
                         let _ = weak.upgrade_in_event_loop(move |ui| {
+                            if let Some((s, id, version, t)) = previews {
+                                start_previews(&ui, s, id, version, t);
+                            }
                             ui.global::<Playback>().set_meta(meta.into());
                             ui.global::<Playback>().set_overview(overview.into());
                             ui.global::<Playback>().set_picture(picture.into());
@@ -1008,6 +1058,10 @@ fn main() -> Result<(), slint::PlatformError> {
                 c.command(&["set", name, value]);
             }
         }
+    });
+
+    ui.global::<Playback>().on_preview_at(|seconds| {
+        PREVIEWS.with_borrow(|tx| tx.as_ref().map(|tx| tx.send(seconds)));
     });
 
     let weak = ui.as_weak();

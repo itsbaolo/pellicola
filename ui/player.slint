@@ -68,6 +68,12 @@ export global Playback {
         { value: "2.35:1", label: "Forza 2.35:1" },
     ];
 
+    // Anteprima sotto il cursore: larghezza / altezza, 0 se il server non ne ha per questo film.
+    in property <float> preview-ratio;
+    in property <image> preview;
+    // chiede l'anteprima di quel secondo, che arriva in `preview`
+    callback preview-at(float);
+
     // posizione del capitolo a quel secondo, -1 se il film non ha capitoli
     pure callback chapter-at(float) -> int;
     // comando di mpv con i suoi argomenti
@@ -244,6 +250,12 @@ component Timeline inherits Rectangle {
     property <length> thickness: root.active ? 10px : 7px;
     animate thickness { duration: 120ms; }
 
+    function ask-preview() {
+        if root.active && Playback.preview-ratio > 0 { Playback.preview-at(root.pointed * Playback.duration); }
+    }
+    changed pointed => { root.ask-preview(); }
+    changed active => { root.ask-preview(); }
+
     accessible-role: slider;
     accessible-label: "Avanzamento, " + Playback.clock(Playback.position) + " di " + Playback.clock(Playback.duration);
     accessible-value: Playback.position;
@@ -281,6 +293,16 @@ component Timeline inherits Rectangle {
             color: Theme.text;
             font-size: 13px;
         }
+    }
+    if root.active && Playback.preview-ratio > 0: Rectangle {
+        x: clamp(ta.mouse-x - self.width / 2, 0px, root.width - self.width);
+        y: -42px - self.height;
+        width: 240px;
+        height: self.width / Playback.preview-ratio;
+        border-radius: 10px;
+        clip: true;
+        background: #14161be8;
+        Image { source: Playback.preview; width: 100%; height: 100%; }
     }
     ta := TouchArea {
         mouse-cursor: pointer;

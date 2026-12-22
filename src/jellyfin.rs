@@ -164,6 +164,34 @@ pub struct Item {
     pub remote_trailers: Vec<Trailer>,
     #[serde(default)]
     pub media_sources: Vec<MediaSource>,
+    /// Anteprime della barra, se il server le ha generate: versione -> larghezza -> dati.
+    #[serde(default)]
+    pub trickplay: std::collections::HashMap<String, std::collections::HashMap<String, Trickplay>>,
+}
+
+/// Anteprime a intervalli regolari, raccolte in immagini a griglia.
+#[derive(Deserialize, Debug, PartialEq, Clone)]
+#[serde(rename_all = "PascalCase")]
+pub struct Trickplay {
+    /// Misure di una anteprima, in pixel.
+    pub width: u32,
+    pub height: u32,
+    /// Colonne e righe della griglia.
+    pub tile_width: u32,
+    pub tile_height: u32,
+    pub thumbnail_count: u32,
+    /// Millisecondi tra un'anteprima e l'altra.
+    pub interval: u32,
+}
+
+impl Trickplay {
+    /// Dove sta l'anteprima di quel secondo: numero della griglia e angolo in pixel.
+    pub fn locate(&self, seconds: f32) -> Option<(u32, u32, u32)> {
+        let n = ((seconds.max(0.0) * 1000.0) as u32).checked_div(self.interval)?.min(self.thumbnail_count.checked_sub(1)?);
+        let grid = n.checked_div(self.tile_width * self.tile_height)?;
+        let cell = n % (self.tile_width * self.tile_height);
+        Some((grid, cell % self.tile_width * self.width, cell / self.tile_width * self.height))
+    }
 }
 
 impl Item {
@@ -172,6 +200,11 @@ impl Item {
         if let Some(i) = self.media_sources.iter().position(|m| m.id == version) {
             self.media_sources.swap(0, i);
         }
+    }
+
+    /// Anteprime della prima versione, nella misura più vicina a quella mostrata dalla barra.
+    pub fn previews(&self) -> Option<&Trickplay> {
+        self.trickplay.get(&self.media_sources.first()?.id)?.values().min_by_key(|t| t.width.abs_diff(320))
     }
 }
 
@@ -345,6 +378,13 @@ pub fn collection_movies(s: &Session, device_id: &str, id: &str) -> Result<Vec<I
 /// Immagine JPEG ridotta lato server: `kind` è Primary (locandina) o Backdrop (sfondo).
 pub fn image(s: &Session, device_id: &str, id: &str, kind: &str, max_width: u32) -> Result<Vec<u8>, String> {
     let path = format!("/Items/{id}/Images/{kind}?maxWidth={max_width}&quality=85&format=Jpg");
+    let bytes = get(s, device_id, &path)?.bytes().map_err(|e| e.to_string())?;
+    Ok(bytes.to_vec())
+}
+
+/// Una griglia di anteprime (JPEG) della versione `version`.
+pub fn previews(s: &Session, device_id: &str, id: &str, version: &str, width: u32, grid: u32) -> Result<Vec<u8>, String> {
+    let path = format!("/Videos/{id}/Trickplay/{width}/{grid}.jpg?mediaSourceId={version}");
     let bytes = get(s, device_id, &path)?.bytes().map_err(|e| e.to_string())?;
     Ok(bytes.to_vec())
 }
@@ -629,6 +669,27 @@ mod tests {
         assert_eq!(item.media_sources[0].id, "v2");
         assert_eq!(stream_url(&s, "m1", "v2"), "http://srv/Videos/m1/stream?static=true&mediaSourceId=v2");
         assert_eq!(stream_url(&s, "m1", ""), "http://srv/Videos/m1/stream?static=true");
+    }
+
+    #[test]
+    fn anteprime_della_barra() {
+        let item: Item = serde_json::from_str(
+            r#"{"Id":"m1","Name":"Alien","MediaSources":[{"Id":"v1"}],"Trickplay":{"v1":{
+                "1280":{"Width":1280,"Height":720,"TileWidth":10,"TileHeight":10,"ThumbnailCount":250,"Interval":10000,"Bandwidth":1},
+                "320":{"Width":320,"Height":180,"TileWidth":10,"TileHeight":10,"ThumbnailCount":250,"Interval":10000,"Bandwidth":1}}}}"#,
+        )
+        .unwrap();
+        let t = item.previews().unwrap();
+        assert_eq!(t.width, 320);
+        assert_eq!(t.locate(0.0), Some((0, 0, 0)));
+        assert_eq!(t.locate(129.9), Some((0, 640, 180)));
+        assert_eq!(t.locate(1000.0), Some((1, 0, 0)));
+        // oltre la fine: l'ultima
+        assert_eq!(t.locate(9000.0), Some((2, 9 * 320, 4 * 180)));
+        // dati senza senso: nessuna anteprima, non un errore
+        assert_eq!(Trickplay { interval: 0, ..t.clone() }.locate(5.0), None);
+        assert_eq!(Trickplay { tile_width: 0, ..t.clone() }.locate(5.0), None);
+        assert_eq!(Trickplay { thumbnail_count: 0, ..t.clone() }.locate(5.0), None);
     }
 
     #[test]
