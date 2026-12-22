@@ -7,6 +7,7 @@ use std::time::Duration;
 const CLIENT_NAME: &str = "Pellicola";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const KEYRING_SERVICE: &str = "pellicola";
+pub const NO_ANSWER: &str = "Il server non risponde";
 
 /// Sessione salvata dopo il login: il token sostituisce la password.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -72,6 +73,21 @@ fn http_client() -> Result<reqwest::blocking::Client, String> {
     Ok(CLIENT.get_or_init(|| c).clone())
 }
 
+/// Il messaggio di reqwest è in inglese e contiene l'indirizzo completo: non si mostra.
+fn offline(e: reqwest::Error) -> String {
+    if e.is_timeout() { NO_ANSWER.into() } else { "Server non raggiungibile".into() }
+}
+
+/// Esito di una richiesta fatta con la sessione.
+fn check(sent: reqwest::Result<reqwest::blocking::Response>) -> Result<reqwest::blocking::Response, String> {
+    let resp = sent.map_err(offline)?;
+    match resp.status().as_u16() {
+        200..=299 => Ok(resp),
+        401 => Err("Sessione scaduta: esci e accedi di nuovo".into()),
+        code => Err(format!("Il server ha risposto con l'errore {code}")),
+    }
+}
+
 pub fn login(server: &str, user: &str, password: &str, device_id: &str) -> Result<Session, String> {
     let user = user.trim();
     if user.is_empty() {
@@ -83,7 +99,7 @@ pub fn login(server: &str, user: &str, password: &str, device_id: &str) -> Resul
         .header("Authorization", auth_header(device_id, None))
         .json(&serde_json::json!({ "Username": user, "Pw": password }))
         .send()
-        .map_err(|e| format!("Server non raggiungibile: {e}"))?;
+        .map_err(offline)?;
 
     match resp.status().as_u16() {
         200..=299 => {}
@@ -227,16 +243,12 @@ struct ItemsResponse {
 pub const TICKS_PER_SEC: f64 = 10_000_000.0;
 
 fn get(s: &Session, device_id: &str, path: &str) -> Result<reqwest::blocking::Response, String> {
-    let resp = http_client()?
-        .get(format!("{}{path}", s.server_url))
-        .header("Authorization", auth_header(device_id, Some(&s.token)))
-        .send()
-        .map_err(|e| format!("Server non raggiungibile: {e}"))?;
-    match resp.status().as_u16() {
-        200..=299 => Ok(resp),
-        401 => Err("Sessione scaduta: esci e accedi di nuovo".into()),
-        code => Err(format!("Il server ha risposto con l'errore {code}")),
-    }
+    check(
+        http_client()?
+            .get(format!("{}{path}", s.server_url))
+            .header("Authorization", auth_header(device_id, Some(&s.token)))
+            .send(),
+    )
 }
 
 pub fn movies(s: &Session, device_id: &str) -> Result<Vec<Item>, String> {
@@ -354,33 +366,23 @@ pub fn external_subtitles(s: &Session, item: &Item) -> Vec<(String, String, Stri
 /// Avvisa il server di inizio (`""`), avanzamento (`"/Progress"`) o fine (`"/Stopped"`) della riproduzione.
 pub fn report_playback(s: &Session, device_id: &str, id: &str, ticks: i64, event: &str) -> Result<(), String> {
     let path = format!("/Sessions/Playing{event}");
-    let resp = http_client()?
+    let sent = http_client()?
         .post(format!("{}{path}", s.server_url))
         .header("Authorization", auth_header(device_id, Some(&s.token)))
         .json(&serde_json::json!({ "ItemId": id, "PositionTicks": ticks, "PlayMethod": "DirectPlay" }))
-        .send()
-        .map_err(|e| format!("Server non raggiungibile: {e}"))?;
-    if resp.status().is_success() {
-        Ok(())
-    } else {
-        Err(format!("Il server ha risposto con l'errore {}", resp.status().as_u16()))
-    }
+        .send();
+    check(sent).map(|_| ())
 }
 
 /// Segna un film come visto o no e azzera il punto di ripresa. Con lo stesso `played` di prima
 /// lo toglie solo da "Continua a guardare": data e numero di visioni restano.
 pub fn set_watched(s: &Session, device_id: &str, id: &str, played: bool) -> Result<(), String> {
-    let resp = http_client()?
+    let sent = http_client()?
         .post(format!("{}/Users/{}/Items/{id}/UserData", s.server_url, s.user_id))
         .header("Authorization", auth_header(device_id, Some(&s.token)))
         .json(&serde_json::json!({ "PlaybackPositionTicks": 0, "Played": played }))
-        .send()
-        .map_err(|e| format!("Server non raggiungibile: {e}"))?;
-    if resp.status().is_success() {
-        Ok(())
-    } else {
-        Err(format!("Il server ha risposto con l'errore {}", resp.status().as_u16()))
-    }
+        .send();
+    check(sent).map(|_| ())
 }
 
 // --- Archiviazione nel Gestore credenziali di Windows ---
@@ -622,6 +624,14 @@ mod tests {
         let (url, server) = fake_server("403 Forbidden", "");
         assert!(set_watched(&sessione(url), "dev1", "m1", false).unwrap_err().contains("403"));
         server.join().unwrap();
+    }
+
+    #[test]
+    fn server_spento_senza_indirizzo_nel_messaggio() {
+        // porta appena liberata: nessuno risponde
+        let addr = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        let s = sessione(format!("http://{addr}"));
+        assert_eq!(set_watched(&s, "dev1", "m1", true).unwrap_err(), "Server non raggiungibile");
     }
 
     #[test]
