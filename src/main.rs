@@ -210,6 +210,7 @@ fn film_collections(id: &str, movies: &ModelRc<Movie>) -> ModelRc<Row> {
 fn load_movies(ui: &AppWindow) {
     let Some(s) = jellyfin::load_session() else { return };
     ui.set_status("Caricamento...".into());
+    ui.set_loading(true);
     let weak = ui.as_weak();
     std::thread::spawn(move || {
         let dev = jellyfin::device_id();
@@ -222,6 +223,7 @@ fn load_movies(ui: &AppWindow) {
         let hero = items.as_ref().ok().zip(hero_i).map(|(v, i)| v[i].id.clone());
         let _ = weak.upgrade_in_event_loop(move |ui| match items {
             Ok(items) => {
+                ui.set_loading(false);
                 ui.set_status(format!("{} film", items.len()).into());
                 PEOPLE.set(index_people(&items));
                 if let Some(e) = missing {
@@ -282,6 +284,7 @@ fn load_movies(ui: &AppWindow) {
                 ui.set_movies(all);
             }
             Err(e) => {
+                ui.set_loading(false);
                 match ui.get_movies().row_count() {
                     0 => ui.set_status(e.into()),
                     // I film di prima restano: l'errore va nell'avviso, che si vede anche con la pagina scorsa.

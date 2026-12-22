@@ -904,6 +904,8 @@ component Home inherits Rectangle {
         width: root.width;
         height: root.hero-h;
         clip: true;
+        // finché non ci sono film il banner sarebbe vuoto, con pulsanti che non portano a nulla
+        visible: root.movies.length > 0;
         // senza sfondo del film si usa la locandina
         Image { source: root.hero-image.width > 0 ? root.hero-image : root.hero.poster; width: 100%; height: 100%; image-fit: cover; }
         Rectangle { background: @linear-gradient(180deg, #0e0f1380 0%, transparent 25%, transparent 40%, Theme.bg 100%); }
@@ -1065,6 +1067,8 @@ export component AppWindow inherits Window {
         sv.content-y = 0;
     }
     in property <string> status;
+    // elenco dei film in arrivo
+    in property <bool> loading;
     in property <bool> playing: false;
     in-out property <bool> detail-open: false;
     in property <Detail> detail;
@@ -1234,7 +1238,8 @@ export component AppWindow inherits Window {
                 }
                 // scorrendo oltre il banner, i filtri salgono qui al posto del conteggio
                 if root.search != "" || -sv.content-y <= home.hero-h: Text {
-                    text: root.search == "" ? root.status
+                    // senza film lo stato si legge al centro della pagina
+                    text: root.search == "" ? (root.movies.length > 0 ? root.status : "")
                         : root.shown.length == 0 ? "Nessun film trovato"
                         : root.shown.length == 1 ? "1 film trovato"
                         : root.shown.length + " film trovati";
@@ -1349,6 +1354,17 @@ export component AppWindow inherits Window {
                     }
                 }
             }
+        }
+    }
+
+    // Ancora nessun film: caricamento in corso, oppure errore con la possibilità di riprovare.
+    if root.logged-in && !root.playing && !root.detail-open && !root.person-open && root.movies.length == 0: VerticalLayout {
+        alignment: center;
+        spacing: 18px;
+        Text { text: root.status; color: root.loading ? Theme.muted : Theme.text; font-size: 18px; horizontal-alignment: center; }
+        if !root.loading: HorizontalLayout {
+            alignment: center;
+            PillButton { primary: true; text: "Riprova"; clicked => { root.refresh(); } }
         }
     }
 
