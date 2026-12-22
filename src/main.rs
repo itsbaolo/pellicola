@@ -700,6 +700,19 @@ fn open_url(url: &str) -> Result<(), String> {
         .map_err(|e| format!("Impossibile aprire il browser: {e}"))
 }
 
+/// Finché è attivo Windows non spegne lo schermo e non sospende il PC. Vale per il thread che chiama:
+/// va usato sempre da quello dell'interfaccia. Alla chiusura dell'app decade da solo.
+fn keep_awake(on: bool) {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SetThreadExecutionState(flags: u32) -> u32;
+    }
+    const CONTINUOUS: u32 = 0x8000_0000;
+    const SYSTEM_AND_DISPLAY: u32 = 0x1 | 0x2;
+    // SAFETY: riceve solo un numero; se la richiesta non riesce resta il comportamento normale di Windows.
+    unsafe { SetThreadExecutionState(if on { CONTINUOUS | SYSTEM_AND_DISPLAY } else { CONTINUOUS }) };
+}
+
 fn leave_player(ui: &AppWindow) {
     PREVIEWS.set(None);
     ui.set_playing(false);
@@ -864,6 +877,8 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.set_notice("".into());
         load_movies(&ui);
     });
+
+    ui.on_keep_awake(keep_awake);
 
     let weak = ui.as_weak();
     ui.on_open_detail(move |id| open_detail(&weak.unwrap(), &id));

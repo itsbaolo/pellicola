@@ -1574,6 +1574,10 @@ export component AppWindow inherits Window {
     // elenco dei film in arrivo
     in property <bool> loading;
     in property <bool> playing: false;
+    // un film sta andando: in pausa o fermo per un errore lo schermo può spegnersi
+    property <bool> watching: root.playing && !Playback.paused && Playback.error == "";
+    changed watching => { root.keep-awake(root.watching); }
+    callback keep-awake(bool);
     in-out property <bool> detail-open: false;
     in property <Detail> detail;
     in property <[Movie]> similar;
