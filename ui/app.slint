@@ -334,6 +334,8 @@ export struct Row {
     all: [int],
     // la riga "Collezioni": gli indici sono dentro `collections`, non `movies`
     collections: bool,
+    // la riga "Top 10": numero grande dietro ogni locandina
+    ranked: bool,
 }
 
 // Locandina grande senza testo: il titolo compare al passaggio.
@@ -390,10 +392,13 @@ component HomeRow inherits Rectangle {
     in property <string> title;
     in property <[int]> idx;
     in property <[Movie]> movies;
+    in property <bool> ranked;
     callback clicked(string);
 
-    property <length> pitch: 212px;
-    property <length> max-off: max(0px, root.idx.length * root.pitch - 22px - root.width);
+    property <length> pitch: root.ranked ? 320px : 212px;
+    // il 10 ha due cifre: la sua locandina sta più a destra
+    property <length> max-off: max(0px, root.idx.length * root.pitch - (root.ranked ? 30px : 22px) - root.width
+        + (root.ranked && root.idx.length == 10 ? 105px : 0px));
     property <length> off: 0px;
     height: 322px;
 
@@ -413,9 +418,17 @@ component HomeRow inherits Rectangle {
                 x: root.off + n * root.pitch;
                 width: root.pitch;
                 animate x { duration: 220ms; easing: ease-out; }
+                if root.ranked: Text {
+                    x: 0;
+                    y: 69px;
+                    text: n + 1;
+                    color: #2b2d3f;
+                    font-size: 205px;
+                    font-weight: 900;
+                }
                 // solo le card in vista, più 4 per lato: le frecce scorrono di 3
                 if root.off + n * root.pitch > -5 * root.pitch && root.off + n * root.pitch < root.width + 4 * root.pitch: PosterCard {
-                    x: 0;
+                    x: !root.ranked ? 0px : n == 9 ? 205px : 100px;
                     movie: root.movies[i];
                     clicked => { root.clicked(root.movies[i].id); }
                 }
@@ -941,6 +954,7 @@ component Home inherits Rectangle {
                 title: r.title;
                 idx: r.idx;
                 movies: r.collections ? root.collections : root.movies;
+                ranked: r.ranked;
                 clicked(id) => { if r.collections { root.open-collection(id); } else { root.open(id); } }
             }
         }

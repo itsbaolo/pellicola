@@ -144,7 +144,13 @@ fn home_rows(rows: Vec<(String, Vec<usize>)>) -> Vec<Row> {
         .map(|(title, all)| {
             let all: Vec<i32> = all.into_iter().map(|i| i as i32).collect();
             // la riga ne mostra al massimo 20: oltre si apre il filtro
-            Row { title: title.into(), idx: model(all.iter().take(20).copied().collect()), all: model(all), collections: false }
+            Row {
+                ranked: title == details::TOP,
+                title: title.into(),
+                idx: model(all.iter().take(20).copied().collect()),
+                all: model(all),
+                collections: false,
+            }
         })
         .collect()
 }
@@ -166,7 +172,7 @@ fn film_collections(id: &str, movies: &ModelRc<Movie>) -> ModelRc<Row> {
     COLLECTIONS.with_borrow(|all| {
         let rows = all.iter().filter(|c| c.films.contains(&film)).map(|c| {
             let others = model(c.films.iter().filter(|&&i| i != film).map(|&i| i as i32).collect());
-            Row { title: format!("Fa parte di: {}", c.info.name).into(), idx: others.clone(), all: others, collections: false }
+            Row { title: format!("Fa parte di: {}", c.info.name).into(), idx: others.clone(), all: others, ..Default::default() }
         });
         model(rows.collect())
     })
@@ -183,8 +189,8 @@ fn load_movies(ui: &AppWindow) {
         let collections = items.as_deref().map_or(Ok(Vec::new()), |v| load_collections(&s, &dev, v));
         let rows = items.as_deref().map(details::home_rows).unwrap_or_default();
         let genres = items.as_deref().map(details::genres).unwrap_or_default();
-        // Film in evidenza: il primo della prima riga (iniziato, altrimenti consigliato).
-        let hero_i = rows.first().and_then(|(_, v)| v.first().copied());
+        // Film in evidenza: il primo della prima riga (iniziato, altrimenti consigliato). I Top 10 possono essere già visti.
+        let hero_i = rows.iter().find(|(t, _)| t != details::TOP).and_then(|(_, v)| v.first().copied());
         let hero = items.as_ref().ok().zip(hero_i).map(|(v, i)| v[i].id.clone());
         let _ = weak.upgrade_in_event_loop(move |ui| match items {
             Ok(items) => {
@@ -215,7 +221,7 @@ fn load_movies(ui: &AppWindow) {
                 if !covers.is_empty() {
                     let at = rows.iter().position(|r| r.title == "Ultime uscite").map_or(rows.len(), |i| i + 1);
                     let all = model((0..covers.len() as i32).collect());
-                    rows.insert(at, Row { title: "Collezioni".into(), idx: all.clone(), all, collections: true });
+                    rows.insert(at, Row { title: "Collezioni".into(), idx: all.clone(), all, collections: true, ranked: false });
                 }
                 COLLECTIONS.set(collections);
                 ui.set_collections(model(covers));

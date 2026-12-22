@@ -351,8 +351,11 @@ pub fn collection(mut info: Item, films: &[Item], library: &[Item]) -> Option<Co
     (films.len() >= 2).then_some(Collection { info, films })
 }
 
+/// Riga con i 10 film più votati, visti compresi: la home la mostra con i numeri grandi.
+pub const TOP: &str = "Top 10";
+
 /// Righe della home come (titolo, indici dentro `items`), nell'ordine:
-/// Continua a guardare, Consigliati (i più votati tra i non visti), Aggiunti di recente, Ultime uscite,
+/// Continua a guardare, Top 10, Consigliati (i più votati tra i non visti), Aggiunti di recente, Ultime uscite,
 /// Non ancora visti. Righe vuote omesse. I generi stanno nel menu in alto (`genres`).
 pub fn home_rows(items: &[Item]) -> Vec<(String, Vec<usize>)> {
     let all = 0..items.len();
@@ -364,9 +367,12 @@ pub fn home_rows(items: &[Item]) -> Vec<(String, Vec<usize>)> {
         v
     };
     let unwatched: Vec<usize> = all.clone().filter(|&i| !items[i].user_data.as_ref().is_some_and(|u| u.played)).collect();
-    let mut liked: Vec<usize> = unwatched.iter().copied().filter(|&i| items[i].community_rating.is_some()).collect();
-    liked.sort_by(|&a, &b| items[b].community_rating.partial_cmp(&items[a].community_rating).unwrap_or(std::cmp::Ordering::Equal));
-    liked.truncate(20);
+    let best = |films: &[usize], max: usize| {
+        let mut v: Vec<usize> = films.iter().copied().filter(|&i| items[i].community_rating.is_some()).collect();
+        v.sort_by(|&a, &b| items[b].community_rating.partial_cmp(&items[a].community_rating).unwrap_or(std::cmp::Ordering::Equal));
+        v.truncate(max);
+        v
+    };
 
     // dall'ultimo visto: il primo finisce anche nel banner
     let mut resume: Vec<usize> = all.clone().filter(|&i| started(i)).collect();
@@ -374,7 +380,8 @@ pub fn home_rows(items: &[Item]) -> Vec<(String, Vec<usize>)> {
 
     let mut rows = vec![
         ("Continua a guardare".to_string(), resume),
-        ("Consigliati".to_string(), liked),
+        (TOP.to_string(), best(&all.clone().collect::<Vec<_>>(), 10)),
+        ("Consigliati".to_string(), best(&unwatched, 20)),
         ("Aggiunti di recente".to_string(), newest(&|it| it.date_created.clone())),
         (
             "Ultime uscite".to_string(),
@@ -469,22 +476,23 @@ mod tests {
     }
 
     #[test]
-    fn righe_consigliati_e_non_visti() {
+    fn righe_top_consigliati_e_non_visti() {
         // il film 2 è già visto
-        let items: Vec<Item> = (0..6)
+        let items: Vec<Item> = (0..12)
             .map(|i| {
                 film(&format!(
                     r#"{{"Id":"{i}","Name":"F{i}","CommunityRating":{},"UserData":{{"Played":{}}}}}"#,
-                    5 + i,
+                    i as f32 / 2.0,
                     i == 2
                 ))
             })
             .collect();
         let rows = home_rows(&items);
-        // più votati prima, il film visto escluso
-        assert_eq!(rows[0], ("Consigliati".to_string(), vec![5, 4, 3, 1, 0]));
-        assert_eq!(rows[1], ("Non ancora visti".to_string(), vec![0, 1, 3, 4, 5]));
-        assert_eq!(rows.len(), 2);
+        // più votati prima: nei Top 10 anche il film visto, nei Consigliati no
+        assert_eq!(rows[0], (TOP.to_string(), vec![11, 10, 9, 8, 7, 6, 5, 4, 3, 2]));
+        assert_eq!(rows[1], ("Consigliati".to_string(), vec![11, 10, 9, 8, 7, 6, 5, 4, 3, 1, 0]));
+        assert_eq!(rows[2], ("Non ancora visti".to_string(), vec![0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11]));
+        assert_eq!(rows.len(), 3);
     }
 
     #[test]
