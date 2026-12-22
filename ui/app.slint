@@ -867,9 +867,10 @@ component Home inherits Rectangle {
     in property <int> sel: -1;
     property <Row> chosen: root.sel < root.rows.length ? root.rows[root.sel] : root.genres[root.sel - root.rows.length];
     out property <length> hero-h: 580px;
-    property <length> bar-h: 60px;
+    property <length> bar-h: 80px;
     property <length> top: root.hero-h + root.bar-h;
-    property <length> row-h: 346px;
+    // riga di 322px più 58px di stacco
+    property <length> row-h: 380px;
     property <length> gap: 22px;
     property <length> cw: 190px;
     property <length> ch: 285px;
