@@ -19,6 +19,7 @@
 | **Ricerca** | Per titolo, genere, attore o sceneggiatore, anche senza accenti |
 | **Schede** | Voti, trama, trailer, dati tecnici, cast e film simili |
 | **Persone** | Foto, biografia e gli altri film presenti sul server |
+| **Collezioni** | Quelle del server, riconosciute da sole: riga nella home, pagina con i film in ordine di uscita e "Fa parte di" nelle schede |
 | **Player** | Capitoli sulla barra, tracce audio, sottotitoli, velocità, formato dell'immagine, schermo intero |
 | **Sottotitoli** | Dimensione, colore e sfondo a scelta, ricordati sul PC |
 | **Lingue** | Si parte in italiano; con un altro audio si accendono i sottotitoli italiani |
