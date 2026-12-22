@@ -49,6 +49,9 @@ const FORMAT_DOUBLE: c_int = 5;
 /// Attesa senza ricevere dati oltre la quale il film è interrotto: mpv, scaricando con curl, aspetterebbe
 /// per sempre un server che non risponde (`network-timeout` non ha effetto).
 const STALL: Duration = Duration::from_secs(30);
+/// Attese più brevi non fanno comparire "Caricamento...": a ogni cambio di traccia mpv rilegge il file e si ferma
+/// un attimo. Non si evita con `cache-pause` o `cache-pause-wait`: con la rete lenta mpv non segnalerebbe più l'attesa.
+const BRIEF: Duration = Duration::from_millis(300);
 
 pub struct Lib {
     create: unsafe extern "C" fn() -> RawHandle,
@@ -506,6 +509,8 @@ impl Player {
         let mut last_report = Instant::now();
         // da quando il film è fermo ad aspettare dati
         let mut waiting: Option<Instant> = None;
+        // da quando mpv si è fermato per mancanza di dati, finché "Caricamento..." non compare
+        let mut buffering: Option<Instant> = None;
         let end = loop {
             external.extend(subtitles.try_iter());
             if let Some(n) = &mut added {
@@ -522,20 +527,24 @@ impl Player {
                 self.h.command(&["stop", "keep-playlist"]);
                 let end = EndFile { reason: END_FILE_REASON_ERROR, error: ERROR_LOADING_FAILED };
                 let why = failure(&end, playing, pos, duration).unwrap_or_default();
-                (playing, added, waiting) = (false, None, None);
+                (playing, added, waiting, buffering) = (false, None, None, None);
                 show(Change::Failed(why.into()));
             } else if waiting.is_some_and(|since| since.elapsed() >= Duration::from_secs(1)) {
                 // mpv non segnala l'attesa dopo un salto
                 show(Change::Loading(true));
             }
-            let ev = unsafe { &*(self.lib.wait_event)(self.h.0, 1.0) };
+            if buffering.take_if(|since| since.elapsed() >= BRIEF).is_some() {
+                show(Change::Loading(true));
+            }
+            let timeout = if buffering.is_some() { BRIEF.as_secs_f64() } else { 1.0 };
+            let ev = unsafe { &*(self.lib.wait_event)(self.h.0, timeout) };
             match ev.id {
                 EVENT_SHUTDOWN => break End::Closed,
                 EVENT_START_FILE | EVENT_SEEK => waiting = Some(Instant::now()),
                 EVENT_FILE_LOADED => added = Some(0),
                 // primo fotogramma pronto (anche dopo un salto)
                 EVENT_PLAYBACK_RESTART => {
-                    (playing, waiting) = (true, None);
+                    (playing, waiting, buffering) = (true, None, None);
                     show(Change::Loading(false));
                 }
                 EVENT_PROPERTY_CHANGE if ev.reply_userdata == DOWNLOADED => {
@@ -543,9 +552,10 @@ impl Player {
                 }
                 EVENT_PROPERTY_CHANGE => match change(ev) {
                     Some(Change::Loading(_)) if !playing => {}
+                    Some(Change::Loading(true)) => (waiting, buffering) = (Some(Instant::now()), Some(Instant::now())),
                     Some(c) => {
                         match c {
-                            Change::Loading(on) => waiting = on.then(Instant::now),
+                            Change::Loading(_) => (waiting, buffering) = (None, None),
                             Change::Position(p) => pos = p,
                             Change::Duration(d) => duration = d,
                             Change::Tracks { ref subtitles, .. } => {
@@ -571,7 +581,7 @@ impl Player {
                         continue;
                     }
                     let Some(why) = failure(end, playing, pos, duration) else { break End::Finished };
-                    (playing, added, waiting) = (false, None, None);
+                    (playing, added, waiting, buffering) = (false, None, None, None);
                     show(Change::Failed(why.into()));
                 }
                 _ => {}
