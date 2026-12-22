@@ -218,9 +218,9 @@ fn load_movies(ui: &AppWindow) {
                 let sel = ui.get_rows().row_data(ui.get_home_sel() as usize).map(|r| r.title);
                 ui.set_home_sel(rows.iter().position(|r| Some(&r.title) == sel.as_ref()).map_or(-1, |i| i as i32));
                 // nella barra in alto, scorrendo, restano solo questi filtri
-                let main_rows = ["Continua a guardare", "Aggiunti di recente", "Ultime uscite"];
+                let main_rows = ["Continua a guardare", "Collezioni", "Aggiunti di recente", "Ultime uscite"];
                 ui.set_main_rows(model(
-                    rows.iter().enumerate().filter(|(_, r)| main_rows.contains(&r.title.as_str())).map(|(i, _)| i as i32).collect(),
+                    main_rows.iter().filter_map(|t| rows.iter().position(|r| r.title == *t)).map(|i| i as i32).collect(),
                 ));
                 ui.set_rows(model(rows));
                 if let Some(i) = hero_i {
