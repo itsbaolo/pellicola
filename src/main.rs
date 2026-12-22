@@ -659,12 +659,54 @@ fn subtitle_style(ui: &AppWindow) -> player::SubtitleStyle {
     }
 }
 
+/// Finestra com'era alla chiusura, ricordata su questo PC (`finestra.json`), in pixel logici.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct WindowSize {
+    width: f32,
+    height: f32,
+    maximized: bool,
+}
+
+impl WindowSize {
+    fn file() -> std::path::PathBuf {
+        posters::data_dir().join("finestra.json")
+    }
+
+    fn load() -> Option<Self> {
+        serde_json::from_slice(&std::fs::read(Self::file()).ok()?).ok()
+    }
+
+    /// A schermo intero o ridotta a icona non è una dimensione scelta: resta quella di prima.
+    fn save(window: &slint::Window) {
+        if window.is_fullscreen() || window.is_minimized() {
+            return;
+        }
+        let size = window.size().to_logical(window.scale_factor());
+        let mut now = WindowSize { width: size.width, height: size.height, maximized: window.is_maximized() };
+        // Ingrandita: si ricorda anche la dimensione a cui tornare.
+        if now.maximized {
+            (now.width, now.height) = Self::load().map_or((1280.0, 800.0), |old| (old.width, old.height));
+        }
+        let _ = posters::save(&Self::file(), &serde_json::to_vec(&now).unwrap_or_default());
+    }
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     // OpenGL normale, non ES: nello stesso contesto disegna anche mpv (`video.rs`).
     slint::BackendSelector::new().require_opengl_with_version(3, 3).select()?;
     let ui = AppWindow::new()?;
     start_posters(&ui);
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
+
+    if let Some(w) = WindowSize::load() {
+        ui.window().set_size(slint::LogicalSize::new(w.width, w.height));
+        ui.window().set_maximized(w.maximized);
+    }
+    let weak = ui.as_weak();
+    ui.window().on_close_requested(move || {
+        WindowSize::save(weak.unwrap().window());
+        slint::CloseRequestResponse::HideWindow
+    });
 
     let style = player::SubtitleStyle::load();
     let bar = ui.global::<Playback>();
