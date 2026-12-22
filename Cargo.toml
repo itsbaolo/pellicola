@@ -15,3 +15,4 @@ slint = "1.19.1"
 
 [build-dependencies]
 slint-build = "1.19.1"
+winresource = "0.1.34"
