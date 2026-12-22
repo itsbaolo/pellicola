@@ -1309,6 +1309,9 @@ export component AppWindow inherits Window {
                 content-height: (root.search != "" ? lib.preferred-height : home.h) + 40px;
                 home := Home {
                     visible: root.search == "";
+                    // senza posizione Slint la centra, e resta una striscia vuota sopra il banner
+                    x: 0;
+                    y: 0;
                     width: sv.visible-width;
                     view-h: sv.visible-height;
                     movies: root.movies;
