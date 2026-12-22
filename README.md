@@ -24,6 +24,7 @@
 | **Lingue** | Si parte in italiano; con un altro audio si accendono i sottotitoli italiani |
 | **Ripresa** | Il punto raggiunto viene salvato sul server ogni 10 secondi |
 | **Rete** | Se la connessione cade, "Riprova" riparte da dove si era |
+| **Account** | Menu per aggiornare la libreria senza riavviare, con server collegato e versione dell'app |
 
 ## Come funziona
 
