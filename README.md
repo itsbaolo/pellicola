@@ -15,7 +15,7 @@
 
 | Parte | Cosa offre |
 |:---|:---|
-| **Home** | Film da riprendere, consigliati, aggiunti di recente, non ancora visti, e righe per decennio e attore; i generi sono in un menu in alto |
+| **Home** | Film da riprendere, consigliati, aggiunti di recente, ultime uscite e non ancora visti; i generi sono in un menu in alto |
 | **Ricerca** | Per titolo, genere, attore o sceneggiatore, anche senza accenti |
 | **Schede** | Voti, trama, trailer, dati tecnici, cast e film simili |
 | **Persone** | Foto, biografia e gli altri film presenti sul server |
