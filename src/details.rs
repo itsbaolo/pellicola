@@ -67,26 +67,33 @@ pub fn language(code: Option<&str>) -> String {
     name.into()
 }
 
-fn video(m: &MediaStream) -> String {
-    let resolution = match m.width.unwrap_or(0) {
-        w if w >= 3800 => "4K".to_string(),
+fn resolution(m: &MediaStream) -> String {
+    match m.width.unwrap_or(0) {
+        w if w >= 3800 => "4K".into(),
         w if w >= 1900 => "1080p".into(),
         w if w >= 1260 => "720p".into(),
         _ => format!("{}p", m.height.unwrap_or(0)),
-    };
-    let codec = match m.codec.as_deref().unwrap_or("") {
-        "hevc" | "h265" => "HEVC".to_string(),
-        "h264" | "avc" => "H.264".into(),
-        other => other.to_uppercase(),
-    };
-    let range = match m.video_range_type.as_deref().unwrap_or("") {
+    }
+}
+
+/// "Dolby Vision", "HDR10"; vuoto se il video è normale.
+fn range(m: &MediaStream) -> &'static str {
+    match m.video_range_type.as_deref().unwrap_or("") {
         r if r.starts_with("DOVI") => "Dolby Vision",
         "HDR10" => "HDR10",
         "HDR10Plus" => "HDR10+",
         "HLG" => "HLG",
         _ => "",
+    }
+}
+
+fn video(m: &MediaStream) -> String {
+    let codec = match m.codec.as_deref().unwrap_or("") {
+        "hevc" | "h265" => "HEVC".to_string(),
+        "h264" | "avc" => "H.264".into(),
+        other => other.to_uppercase(),
     };
-    [resolution.as_str(), codec.as_str(), range].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" · ")
+    [resolution(m).as_str(), codec.as_str(), range(m)].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" · ")
 }
 
 /// "4K · HEVC · Dolby Vision · 3840 × 1608"
@@ -126,6 +133,21 @@ pub fn version(src: &MediaSource) -> String {
     let picture = src.media_streams.iter().find(|m| m.kind == "Video").map(video).unwrap_or_default();
     let parts = [src.name.clone().unwrap_or_default(), picture, size(src)];
     parts.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("  ·  ")
+}
+
+/// In breve, per la testata della scheda: ("4K", "Dolby Vision · 2 lingue"). Con una lingua sola c'è il suo nome.
+pub fn quality(src: &MediaSource) -> (String, String) {
+    let Some(m) = src.media_streams.iter().find(|m| m.kind == "Video") else { return Default::default() };
+    let mut languages: Vec<String> = Vec::new();
+    for l in src.media_streams.iter().filter(|m| m.kind == "Audio").map(|m| language(m.language.as_deref())) {
+        if l != language(None) && !languages.contains(&l) {
+            languages.push(l);
+        }
+    }
+    let spoken = if languages.len() > 1 { format!("{} lingue", languages.len()) } else { languages.pop().unwrap_or_default() };
+    let note = [range(m), spoken.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+    // il riquadro ha sempre una voce sotto
+    (resolution(m), if note.is_empty() { "Video".into() } else { note })
 }
 
 /// Righe (voce, valore) della scheda tecnica, per la versione numero `source`; le voci senza dati non compaiono.
@@ -546,6 +568,15 @@ mod tests {
         assert_eq!(facts(&item, 1).last(), Some(&("File".to_string(), "AVI".to_string())));
         assert_eq!(version(&item.media_sources[0]), "4K  ·  4K · HEVC · Dolby Vision  ·  4,8 GB");
         assert_eq!(version(&item.media_sources[1]), "");
+        assert_eq!(quality(&item.media_sources[0]), ("4K".to_string(), "Dolby Vision · 2 lingue".to_string()));
+        assert_eq!(quality(&item.media_sources[1]), Default::default());
+        // una lingua sola ha il suo nome, quelle non indicate non contano
+        let source = |audio: &str| {
+            let json = format!(r#"{{"Id":"q","MediaStreams":[{{"Index":0,"Type":"Video","Width":1920,"Height":800}}{audio}]}}"#);
+            quality(&serde_json::from_str(&json).unwrap()).1
+        };
+        assert_eq!(source(r#",{"Index":1,"Type":"Audio","Language":"ita"},{"Index":2,"Type":"Audio"}"#), "Italiano");
+        assert_eq!(source(""), "Video");
         let rows = facts(&item, 0);
         let get = |k: &str| rows.iter().find(|(l, _)| l == k).map(|(_, v)| v.as_str());
         assert_eq!(get("Regia"), Some("Quentin Tarantino"));

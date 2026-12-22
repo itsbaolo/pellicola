@@ -166,10 +166,10 @@ fn fill_detail(d: &mut Detail, it: &jellyfin::Item) {
     let m = to_movie(it);
     let (trailer_url, trailer_search) = details::trailer(it);
     d.title = m.title;
-    d.meta = meta(it).into();
+    d.meta = [meta(it), it.genres.join(", ")].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("  ·  ").into();
     d.rating = it.community_rating.map(|r| format!("{r:.1}").replace('.', ",")).unwrap_or_default().into();
     d.critic = it.critic_rating.map(|c| format!("{c:.0}%")).unwrap_or_default().into();
-    d.genres = model(it.genres.iter().map(SharedString::from).collect());
+
     d.tagline = it.taglines.first().cloned().unwrap_or_default().into();
     d.overview = it.overview.clone().unwrap_or_default().into();
     d.position = m.position;
@@ -181,7 +181,14 @@ fn fill_detail(d: &mut Detail, it: &jellyfin::Item) {
         let facts = details::facts(it, i).into_iter().map(|(label, value)| Fact { label: label.into(), value: value.into() });
         let src = it.media_sources.get(i);
         let label = src.map(details::version).filter(|l| !l.is_empty()).unwrap_or_else(|| format!("Versione {}", i + 1));
-        Version { id: src.map(|s| s.id.as_str().into()).unwrap_or_default(), label: label.into(), facts: model(facts.collect()) }
+        let (quality, quality_note) = src.map(details::quality).unwrap_or_default();
+        Version {
+            id: src.map(|s| s.id.as_str().into()).unwrap_or_default(),
+            label: label.into(),
+            facts: model(facts.collect()),
+            quality: quality.into(),
+            quality_note: quality_note.into(),
+        }
     });
     d.versions = model(versions.collect());
     d.people = model(cast(it).into_iter().map(to_card).collect());
@@ -375,6 +382,11 @@ fn mark(ui: &AppWindow, id: &str, played: bool) {
     });
 }
 
+/// Colori della scheda, dalla sua locandina.
+fn set_tint(d: &mut Detail) {
+    (d.hue, d.saturation) = d.poster.to_rgb8().and_then(|b| posters::tint(b.as_bytes())).unwrap_or_default();
+}
+
 /// Apre la scheda subito con i dati della griglia, poi la completa dal server.
 fn open_detail(ui: &AppWindow, id: &str) {
     let Some(s) = jellyfin::load_session() else { return };
@@ -383,7 +395,7 @@ fn open_detail(ui: &AppWindow, id: &str) {
     if ui.get_detail().id != id {
         ui.set_detail_version(0);
     }
-    ui.set_detail(Detail {
+    let mut detail = Detail {
         id: id.into(),
         title: base.title,
         meta: base.year,
@@ -392,7 +404,9 @@ fn open_detail(ui: &AppWindow, id: &str) {
         resume: resume_label(base.position),
         loading: true,
         ..Default::default()
-    });
+    };
+    set_tint(&mut detail);
+    ui.set_detail(detail);
     ui.set_similar(ModelRc::default());
     ui.set_detail_collections(film_collections(id, &ui.get_movies()));
     ui.set_notice("".into());
@@ -405,7 +419,7 @@ fn open_detail(ui: &AppWindow, id: &str) {
         let item = jellyfin::item(&s, &dev, &id);
         let similar = jellyfin::similar(&s, &dev, &id).unwrap_or_default();
         let poster = jellyfin::image(&s, &dev, &id, "Primary", 460).ok().and_then(|b| decode(&b));
-        let backdrop = jellyfin::image(&s, &dev, &id, "Backdrop", 1280).ok().and_then(|b| decode(&b));
+
         let _ = weak.upgrade_in_event_loop(move |ui| {
             // Nel frattempo si è aperto un altro film.
             let mut d = ui.get_detail();
@@ -420,10 +434,12 @@ fn open_detail(ui: &AppWindow, id: &str) {
                 }
             }
             if let Some(p) = poster {
+                // il colore preso dalla locandina piccola resta: cambiarlo a pagina aperta si noterebbe
+                let known = d.poster.size().width > 0;
                 d.poster = slint::Image::from_rgb8(p);
-            }
-            if let Some(b) = backdrop {
-                d.backdrop = slint::Image::from_rgb8(b);
+                if !known {
+                    set_tint(&mut d);
+                }
             }
             ui.set_detail(d);
             if let Ok(it) = &item {

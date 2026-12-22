@@ -52,18 +52,22 @@ export struct Version {
     id: string,
     label: string,
     facts: [Fact],
+    // "4K" e "Dolby Vision · 2 lingue"
+    quality: string,
+    quality-note: string,
 }
 
 export struct Detail {
     id: string,
     title: string,
     poster: image,
-    backdrop: image,
-    // "1999 · 2 h 19 min · VM14"
+    // colore dominante della locandina; saturazione 0 se non ce n'è uno
+    hue: float,
+    saturation: float,
+    // "1999 · 2 h 19 min · VM14 · Dramma, Thriller"
     meta: string,
     rating: string,
     critic: string,
-    genres: [string],
     tagline: string,
     overview: string,
     // in secondi
@@ -148,20 +152,6 @@ component MovieMenu {
                 }
             }
         }
-    }
-}
-
-component Chip inherits Rectangle {
-    in property <string> text;
-    height: 26px;
-    border-radius: 13px;
-    background: #ffffff12;
-    border-width: 1px;
-    border-color: #ffffff22;
-    HorizontalLayout {
-        padding-left: 12px;
-        padding-right: 12px;
-        Text { text: root.text; color: Theme.text; font-size: 12px; vertical-alignment: center; }
     }
 }
 
@@ -296,10 +286,13 @@ component MovieGrid {
 
 component PersonCardView inherits Rectangle {
     in property <PersonCard> person;
+    // foto tonda, con i testi centrati
+    in property <bool> round;
     callback clicked();
 
-    width: 130px;
-    height: 230px;
+    property <length> radius: root.round ? 56px : 8px;
+    width: root.round ? 112px : 130px;
+    height: root.round ? 158px : 230px;
     accessible-role: button;
     accessible-label: root.person.name;
     accessible-action-default => { root.clicked(); }
@@ -311,8 +304,8 @@ component PersonCardView inherits Rectangle {
     VerticalLayout {
         spacing: 4px;
         Rectangle {
-            height: 175px;
-            border-radius: 8px;
+            height: root.round ? 112px : 175px;
+            border-radius: root.radius;
             clip: true;
             background: Theme.surface;
             // Foto non ancora arrivata (o assente): si legge il nome.
@@ -325,16 +318,17 @@ component PersonCardView inherits Rectangle {
                 horizontal-alignment: center;
                 vertical-alignment: center;
             }
-            Image { source: root.person.photo; width: 100%; height: 100%; image-fit: cover; }
+            // in alto, dove di solito c'è il viso
+            Image { source: root.person.photo; width: 100%; height: 100%; image-fit: cover; vertical-alignment: root.round ? top : center; }
             Rectangle {
-                border-radius: 8px;
+                border-radius: root.radius;
                 border-width: 2px;
                 border-color: ta.has-hover ? Theme.accent : transparent;
                 animate border-color { duration: 150ms; }
             }
         }
-        Text { text: root.person.name; color: Theme.text; font-size: 13px; overflow: elide; }
-        Text { text: root.person.credit; color: Theme.muted; font-size: 12px; overflow: elide; }
+        Text { text: root.person.name; color: Theme.text; font-size: 13px; overflow: elide; horizontal-alignment: root.round ? center : left; }
+        Text { text: root.person.credit; color: Theme.muted; font-size: 12px; overflow: elide; horizontal-alignment: root.round ? center : left; }
     }
 }
 
@@ -534,6 +528,86 @@ component ChipButton inherits Rectangle {
     ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
+// Pulsante rotondo con freccia, per scorrere una fila.
+component ChipArrow inherits Rectangle {
+    in property <string> text;
+    callback clicked();
+    width: 32px;
+    height: 32px;
+    border-radius: 16px;
+    background: ta.has-hover ? #ffffff2e : #ffffff17;
+    accessible-role: button;
+    accessible-label: root.text == "‹" ? "Precedenti" : "Successivi";
+    accessible-action-default => { root.clicked(); }
+    Text { text: root.text; color: Theme.text; font-size: 22px; horizontal-alignment: center; vertical-alignment: center; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// Persone in una fila sola, con le foto tonde: scorre con le frecce o con la rotella orizzontale.
+component PersonRow inherits Rectangle {
+    in property <string> title;
+    in property <[PersonCard]> people;
+    callback clicked(string);
+
+    property <length> pitch: 132px;
+    property <length> max-off: max(0px, root.people.length * root.pitch - 20px - root.width);
+    property <length> wanted: 0px;
+    // allargando la finestra la fila può diventare più corta
+    property <length> off: max(root.wanted, -root.max-off);
+    height: 206px;
+
+    SectionTitle { x: 0; y: 0; height: 32px; text: root.title; vertical-alignment: center; }
+    if root.off < 0px: ChipArrow {
+        x: root.width - 72px;
+        y: 0;
+        text: "‹";
+        clicked => { root.wanted = min(0px, root.off + 4 * root.pitch); }
+    }
+    if root.off > -root.max-off: ChipArrow {
+        x: root.width - 32px;
+        y: 0;
+        text: "›";
+        clicked => { root.wanted = max(-root.max-off, root.off - 4 * root.pitch); }
+    }
+    TouchArea {
+        y: 48px;
+        height: 158px;
+        scroll-event(e) => {
+            if e.delta-x == 0 { return reject; }
+            root.wanted = clamp(root.off + e.delta-x, -root.max-off, 0px);
+            accept
+        }
+        Rectangle {
+            clip: true;
+            for p[i] in root.people: PersonCardView {
+                x: root.off + i * root.pitch;
+                y: 0;
+                animate x { duration: 220ms; easing: ease-out; }
+                round: true;
+                person: p;
+                clicked => { root.clicked(p.id); }
+            }
+        }
+    }
+}
+
+// Riquadro con un valore grande e la sua voce sotto.
+component Stat inherits Rectangle {
+    in property <string> value;
+    in property <string> label;
+    border-radius: 10px;
+    accessible-role: text;
+    accessible-label: root.label + " " + root.value;
+    VerticalLayout {
+        padding-top: 9px;
+        padding-bottom: 10px;
+        padding-left: 18px;
+        padding-right: 18px;
+        Text { text: root.value; color: Theme.text; font-size: 23px; font-weight: 700; }
+        Text { text: root.label; color: #ffffffcc; font-size: 12px; }
+    }
+}
+
 component DetailPage inherits Rectangle {
     callback find();
     in property <Detail> detail;
@@ -549,7 +623,22 @@ component DetailPage inherits Rectangle {
     callback open-detail(string);
     callback open-person(string);
 
-    background: Theme.bg;
+    // Colori della pagina, dalla locandina: la luminosità è fissa, così i testi si leggono sempre.
+    // Senza un colore dominante restano quelli dell'app.
+    property <bool> tinted: root.detail.saturation > 0;
+    property <color> tone: root.tinted ? hsv(root.detail.hue, root.detail.saturation, 0.3) : #20232c;
+    property <color> panel: root.tinted ? hsv(root.detail.hue, root.detail.saturation, 0.44) : #343844;
+    property <color> low: root.tinted ? hsv(root.detail.hue, root.detail.saturation, 0.1) : Theme.bg;
+    property <color> soft: #ffffffb8;
+    property <Version> file: root.detail.versions[root.version];
+
+    // a sinistra resta lo spazio per il pulsante Indietro
+    property <length> side: clamp(root.width * 0.06, 76px, 120px);
+    property <length> gap: root.width > 1100px ? 48px : 32px;
+    property <length> poster-w: clamp(root.width * 0.2, 190px, 340px);
+    property <length> text-w: min(780px, root.width - root.side - root.poster-w - root.gap - 44px);
+
+    background: root.low;
 
     // pulsante scelto con la tastiera: 0 il primo (Riprendi o Riproduci), 1 "Dall'inizio"
     property <int> button;
@@ -583,77 +672,68 @@ component DetailPage inherits Rectangle {
         page := VerticalLayout {
             width: sv.visible-width;
 
-            // Intestazione con lo sfondo del film
+            // Intestazione nel colore del film, che sfuma nella parte bassa della pagina
             Rectangle {
-                min-height: 480px;
-                Image {
-                    source: root.detail.backdrop;
-                    width: 100%;
-                    height: 100%;
-                    image-fit: cover;
-                    opacity: 0.5;
-                }
-                Rectangle { background: @linear-gradient(90deg, Theme.bg 0%, transparent 75%); }
-                Rectangle { background: @linear-gradient(180deg, transparent 45%, Theme.bg 100%); }
+                background: @linear-gradient(180deg, root.tone 0%, root.tone 50%, root.low 100%);
 
                 HorizontalLayout {
-                    padding: 44px;
-                    padding-top: 84px;
-                    spacing: 36px;
+                    padding-left: root.side;
+                    padding-right: 44px;
+                    padding-top: 56px;
+                    padding-bottom: 48px;
+                    spacing: root.gap;
 
-                    Rectangle {
-                        width: 230px;
-                        height: 345px;
-                        border-radius: 10px;
-                        clip: true;
-                        background: Theme.surface;
-                        drop-shadow-blur: 24px;
-                        drop-shadow-color: #00000099;
-                        Image { source: root.detail.poster; width: 100%; height: 100%; image-fit: cover; }
+                    VerticalLayout {
+                        alignment: start;
+                        Rectangle {
+                            width: root.poster-w;
+                            height: self.width * 1.5;
+                            border-radius: 12px;
+                            clip: true;
+                            background: root.panel;
+                            drop-shadow-blur: 32px;
+                            drop-shadow-color: #00000099;
+                            Image { source: root.detail.poster; width: 100%; height: 100%; image-fit: cover; }
+                        }
                     }
 
                     VerticalLayout {
-                        spacing: 14px;
+                        width: root.text-w;
+                        spacing: 18px;
                         alignment: start;
-                        horizontal-stretch: 1;
 
-                        Text {
-                            text: root.detail.title;
-                            color: Theme.text;
-                            font-size: 36px;
-                            font-weight: 800;
-                            wrap: word-wrap;
-                        }
-                        Text { text: root.detail.meta; color: Theme.muted; font-size: 15px; }
-
-                        HorizontalLayout {
-                            spacing: 20px;
-                            alignment: start;
-                            if root.detail.rating != "": Text {
-                                text: "★ " + root.detail.rating;
-                                color: Theme.accent;
-                                font-size: 16px;
-                                font-weight: 700;
-                                accessible-label: "Voto del pubblico " + root.detail.rating;
-                            }
-                            if root.detail.critic != "": Text {
-                                text: "Critica " + root.detail.critic;
+                        VerticalLayout {
+                            spacing: 6px;
+                            Text {
+                                text: root.detail.title;
                                 color: Theme.text;
-                                font-size: 15px;
+                                font-size: root.width > 1500px ? 52px : 38px;
+                                font-weight: 800;
+                                wrap: word-wrap;
                             }
+                            Text { text: root.detail.meta; color: root.soft; font-size: 15px; wrap: word-wrap; }
                         }
 
                         HorizontalLayout {
-                            spacing: 8px;
+                            spacing: 10px;
                             alignment: start;
-                            for g in root.detail.genres: Chip { text: g; }
+                            if root.detail.rating != "": Stat { value: root.detail.rating; label: "Pubblico"; background: root.panel; }
+                            if root.detail.critic != "": Stat { value: root.detail.critic; label: "Critica"; background: root.panel; }
+                            if root.file.quality != "": Stat { value: root.file.quality; label: root.file.quality-note; background: root.panel; }
                         }
 
                         if root.detail.tagline != "": Text {
                             text: "«" + root.detail.tagline + "»";
-                            color: Theme.muted;
+                            color: root.soft;
                             font-italic: true;
                             font-size: 15px;
+                            wrap: word-wrap;
+                        }
+
+                        Text {
+                            text: root.detail.loading ? "Caricamento..." : root.detail.overview;
+                            color: root.detail.loading ? root.soft : Theme.text;
+                            font-size: 16px;
                             wrap: word-wrap;
                         }
 
@@ -686,86 +766,71 @@ component DetailPage inherits Rectangle {
                                 ChipButton {
                                     text: v.label;
                                     selected: root.version == i;
-                                    // lo spazio a destra della locandina
-                                    widest: root.width - 354px;
+                                    widest: root.text-w;
                                     clicked => { root.version = i; }
                                 }
                             }
                         }
-
-                        Text {
-                            text: root.detail.overview;
-                            color: Theme.text;
-                            font-size: 15px;
-                            wrap: word-wrap;
-                        }
                     }
                 }
 
-                PillButton {
-                    x: 32px;
-                    y: 24px;
-                    // Fuori da un layout prenderebbe tutta la larghezza.
-                    width: self.preferred-width;
-                    text: "←  Indietro";
-                    clicked => { root.back(); }
+                Rectangle {
+                    x: 24px;
+                    y: 20px;
+                    width: 40px;
+                    height: 40px;
+                    border-radius: 20px;
+                    background: back-ta.has-hover ? #ffffff40 : root.panel;
+                    accessible-role: AccessibleRole.button;
+                    accessible-label: "Indietro";
+                    accessible-action-default => { root.back(); }
+                    Text { text: "←"; color: Theme.text; font-size: 18px; font-weight: 600; }
+                    back-ta := TouchArea { mouse-cursor: pointer; clicked => { root.back(); } }
                 }
             }
 
             VerticalLayout {
-                padding-left: 44px;
-                padding-right: 44px;
-                padding-top: 8px;
-                spacing: 12px;
+                padding-left: root.side;
+                padding-right: root.side;
+                padding-bottom: 44px;
+                spacing: 32px;
 
-                SectionTitle { text: "Scheda tecnica"; }
-                if root.detail.loading: Text { text: "Caricamento..."; color: Theme.muted; }
-                for f in root.detail.versions[root.version].facts: HorizontalLayout {
-                    spacing: 20px;
-                    Text { text: f.label; width: 130px; color: Theme.muted; font-size: 14px; }
-                    Text {
-                        text: f.value;
-                        color: Theme.text;
-                        font-size: 14px;
-                        wrap: word-wrap;
-                        horizontal-stretch: 1;
-                    }
-                }
-            }
-
-            if root.detail.people.length > 0: VerticalLayout {
-                padding-left: 44px;
-                padding-right: 44px;
-                padding-top: 32px;
-                spacing: 16px;
-                SectionTitle { text: "Cast e autori"; }
-                PersonGrid {
+                if root.detail.people.length > 0: PersonRow {
+                    title: "Cast e autori";
                     people: root.detail.people;
                     clicked(id) => { root.open-person(id); }
                 }
-            }
 
-            if root.collections.length > 0: VerticalLayout {
-                padding-left: 44px;
-                padding-right: 44px;
-                padding-top: 32px;
-                spacing: 16px;
                 for r in root.collections: HomeRow {
                     title: r.title;
                     idx: r.idx;
                     movies: root.library;
                     clicked(id) => { root.open-detail(id); }
                 }
-            }
 
-            VerticalLayout {
-                padding: 44px;
-                padding-top: 32px;
-                spacing: 16px;
-                if root.similar.length > 0: SectionTitle { text: "Film simili"; }
-                MovieGrid {
-                    movies: root.similar;
-                    clicked(id) => { root.open-detail(id); }
+                if root.similar.length > 0: VerticalLayout {
+                    spacing: 16px;
+                    SectionTitle { text: "Film simili"; }
+                    MovieGrid {
+                        movies: root.similar;
+                        clicked(id) => { root.open-detail(id); }
+                    }
+                }
+
+                if root.file.facts.length > 0: VerticalLayout {
+                    spacing: 12px;
+                    SectionTitle { text: "Scheda tecnica"; }
+                    for f in root.file.facts: HorizontalLayout {
+                        spacing: 20px;
+                        Text { text: f.label; width: 130px; color: Theme.muted; font-size: 14px; }
+                        Text {
+                            text: f.value;
+                            color: Theme.text;
+                            font-size: 14px;
+                            wrap: word-wrap;
+                            horizontal-stretch: 1;
+                        }
+                    }
                 }
             }
         }
@@ -901,21 +966,6 @@ component PersonPage inherits Rectangle {
             }
         }
     }
-}
-
-// Pulsante rotondo con freccia per far scorrere i filtri.
-component ChipArrow inherits Rectangle {
-    in property <string> text;
-    callback clicked();
-    width: 32px;
-    height: 32px;
-    border-radius: 16px;
-    background: ta.has-hover ? #ffffff2e : #ffffff17;
-    accessible-role: button;
-    accessible-label: root.text == "‹" ? "Filtri precedenti" : "Filtri successivi";
-    accessible-action-default => { root.clicked(); }
-    Text { text: root.text; color: Theme.text; font-size: 22px; horizontal-alignment: center; vertical-alignment: center; }
-    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
 // Filtri della home, una chip per ogni riga di `shown`. Se non ci stanno compaiono le frecce, e le chip

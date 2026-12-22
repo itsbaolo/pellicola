@@ -1,4 +1,4 @@
-//! Cache su disco delle locandine: un file JPEG per film, così si scaricano una volta sola.
+//! Locandine: cache su disco (un file JPEG per film, così si scaricano una volta sola) e colore dominante.
 
 use std::path::{Path, PathBuf};
 
@@ -44,6 +44,39 @@ pub fn load<T>(
     Some(img)
 }
 
+/// Colore dominante di un'immagine RGB: tonalità (0-360) e saturazione (0-1). `None` se è quasi tutta grigia.
+pub fn tint(rgb: &[u8]) -> Option<(f32, f32)> {
+    // 36 spicchi da 10°: quanto pesa ognuno e la sua saturazione; i pixel più colorati contano di più
+    let mut slices = [(0f32, 0f32); 36];
+    for p in rgb.as_chunks::<3>().0 {
+        let [r, g, b] = p.map(|c| c as f32 / 255.0);
+        let max = r.max(g).max(b);
+        let chroma = max - r.min(g).min(b);
+        if chroma < 0.12 {
+            continue;
+        }
+        let sixth = if max == r { (g - b) / chroma } else if max == g { (b - r) / chroma + 2.0 } else { (r - g) / chroma + 4.0 };
+        let slice = &mut slices[(sixth.rem_euclid(6.0) * 6.0) as usize % 36];
+        slice.0 += chroma;
+        slice.1 += chroma * chroma / max;
+    }
+    // con i vicini, così un colore a cavallo di due spicchi non si divide
+    let around = |i: usize| [slices[(i + 35) % 36], slices[i], slices[(i + 1) % 36]];
+    let weight = |i: usize| around(i).iter().map(|s| s.0).sum::<f32>();
+    let best = (0..36).max_by(|&a, &b| weight(a).total_cmp(&weight(b)))?;
+    if weight(best) < 0.02 * (rgb.len() / 3) as f32 || rgb.is_empty() {
+        return None;
+    }
+    let saturation = around(best).iter().map(|s| s.1).sum::<f32>() / weight(best);
+    // la scheda usa il colore scurito, e il giallo scuro sembra verde oliva: va verso l'arancio
+    let hue = match best as f32 * 10.0 + 5.0 {
+        h if (35.0..60.0).contains(&h) => 35.0 + (h - 35.0) * 0.3,
+        h if (60.0..90.0).contains(&h) => 42.5 + (h - 60.0) * 47.5 / 30.0,
+        h => h,
+    };
+    Some((hue, saturation.clamp(0.35, 0.85)))
+}
+
 /// Scrive a parte e poi rinomina: una chiusura a metà non lascia file troncati.
 pub fn save(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(dir) = file.parent() {
@@ -65,6 +98,19 @@ mod tests {
         for (id, tag) in [("", "t"), ("a", ""), ("../a", "t"), ("a", r"..\t"), ("C:", "t")] {
             assert_eq!(path(dir, id, tag), None, "{id} {tag}");
         }
+    }
+
+    #[test]
+    fn colore_dominante() {
+        let image = |parts: &[([u8; 3], usize)]| parts.iter().flat_map(|(c, n)| c.repeat(*n)).collect::<Vec<u8>>();
+        // vince il colore, non il bianco che occupa più spazio
+        let (hue, saturation) = tint(&image(&[([255, 255, 255], 70), ([243, 154, 18], 25), ([20, 40, 200], 5)])).unwrap();
+        assert!((30.0..=45.0).contains(&hue) && saturation == 0.85, "{hue} {saturation}");
+        // il rosso sta a cavallo dello zero
+        let (hue, _) = tint(&image(&[([200, 10, 20], 1), ([200, 20, 10], 1)])).unwrap();
+        assert!(!(20.0..=340.0).contains(&hue), "{hue}");
+        assert_eq!(tint(&image(&[([120, 122, 125], 99), ([250, 0, 0], 1)])), None);
+        assert_eq!(tint(&[]), None);
     }
 
     #[test]
