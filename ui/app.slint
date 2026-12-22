@@ -796,7 +796,7 @@ component ChipArrow inherits Rectangle {
     ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
-// Filtri della home, una chip per riga. Se non ci stanno compaiono le frecce, e le chip
+// Filtri della home, una chip per ogni riga di `shown`. Se non ci stanno compaiono le frecce, e le chip
 // tagliate dal bordo si nascondono: si vedono solo chip intere.
 // Una chip dei filtri.
 component ChipButton inherits Rectangle {
@@ -816,6 +816,7 @@ component ChipButton inherits Rectangle {
 
 component Chips inherits Rectangle {
     in property <[Row]> rows;
+    in property <[int]> shown;
     in property <int> sel;
     in property <bool> centered;
     callback choose(int);
@@ -835,10 +836,10 @@ component Chips inherits Rectangle {
             height: 36px;
             spacing: 10px;
             alignment: start;
-            for r[i] in root.rows: ChipButton {
+            for i in root.shown: ChipButton {
                 // solo chip intere: quelle a cavallo del bordo spariscono finché non si scorre
                 visible: self.x + fl.content-x >= -1px && self.x + self.width + fl.content-x <= fl.width + 1px;
-                text: r.title;
+                text: root.rows[i].title;
                 selected: root.sel == i;
                 clicked => { root.choose(i); }
             }
@@ -865,6 +866,7 @@ component Home inherits Rectangle {
     in property <[Movie]> collections;
     in property <[Row]> rows;
     in property <[Row]> genres;
+    in property <[int]> filter-rows;
     in property <int> hero-index;
     in property <image> hero-image;
     in property <string> hero-text;
@@ -991,6 +993,7 @@ component Home inherits Rectangle {
         width: root.width - 64px;
         centered: true;
         rows: root.rows;
+        shown: root.filter-rows;
         sel: root.sel;
         choose(i) => { root.choose(i); }
     }
@@ -1022,6 +1025,8 @@ export component AppWindow inherits Window {
     in property <[Row]> rows;
     // Menu "Generi" in alto: tutti i generi con i loro film.
     in property <[Row]> genres;
+    // indici in `rows` dei filtri sotto il banner
+    in property <[int]> filter-rows;
     // indici in `rows` dei filtri che restano nella barra in alto scorrendo
     in property <[int]> main-rows;
     in property <int> hero-index: -1;
@@ -1310,6 +1315,7 @@ export component AppWindow inherits Window {
                     collections: root.collections;
                     rows: root.rows;
                     genres: root.genres;
+                    filter-rows: root.filter-rows;
                     hero-index: root.hero-index;
                     hero-image: root.hero-image;
                     hero-text: root.hero-text;

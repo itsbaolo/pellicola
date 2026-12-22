@@ -236,6 +236,8 @@ fn load_movies(ui: &AppWindow) {
                 ui.set_main_rows(model(
                     main_rows.iter().filter_map(|t| rows.iter().position(|r| r.title == *t)).map(|i| i as i32).collect(),
                 ));
+                // la Top 10 è solo una riga, senza pulsante tra i filtri
+                ui.set_filter_rows(model((0..rows.len()).filter(|&i| !rows[i].ranked).map(|i| i as i32).collect()));
                 ui.set_rows(model(rows));
                 ui.set_genres(model(genres));
                 if let Some(i) = hero_i {
