@@ -9,15 +9,24 @@ export global Theme {
     out property <color> danger: #ff7a7a;
 }
 
+// Uso da tastiera: il bordo su ciò che è scelto si vede dalla prima freccia premuta fino al ritorno del mouse.
+export global Keys {
+    in-out property <bool> on;
+}
+
 // Pulsante delle schede e dei messaggi, anche nel player.
 export component PillButton inherits Rectangle {
     in property <string> text;
     in property <bool> primary: false;
     in property <bool> enabled: true;
+    // scelto con la tastiera
+    in property <bool> focused;
     callback clicked();
 
     height: 40px;
     border-radius: 20px;
+    border-width: root.focused && Keys.on ? 3px : 0px;
+    border-color: white;
     background: !root.enabled ? #ffffff10
         : root.primary ? (ta.has-hover ? Theme.accent-hover : Theme.accent)
         : (ta.has-hover ? #ffffff2e : #ffffff17);

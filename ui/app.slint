@@ -1,5 +1,5 @@
 import { LineEdit, ScrollView } from "std-widgets.slint";
-import { Theme, PillButton } from "theme.slint";
+import { Theme, PillButton, Keys } from "theme.slint";
 import { PlayerPage, Playback, Chapter, MenuOption } from "player.slint";
 export { Playback, Chapter, MenuOption }
 
@@ -89,12 +89,14 @@ export global Posters {
 
 // Voce di un menu (account e locandine).
 component MenuRow inherits Rectangle {
+    // scelta con la tastiera
+    in property <bool> focused;
     in property <string> text;
     in property <color> text-color: Theme.text;
     callback clicked();
     height: 40px;
     border-radius: 8px;
-    background: ta.has-hover ? #ffffff17 : transparent;
+    background: ta.has-hover || (root.focused && Keys.on) ? #ffffff2e : transparent;
     accessible-role: button;
     accessible-label: root.text;
     accessible-action-default => { root.clicked(); }
@@ -180,6 +182,7 @@ component SeenBadge inherits Rectangle {
 
 component MovieCard inherits Rectangle {
     in property <Movie> movie;
+    in property <bool> focused;
     callback clicked();
 
     init => { Posters.want(root.movie.id); }
@@ -194,6 +197,7 @@ component MovieCard inherits Rectangle {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
         pointer-event(e) => { menu.open(e, self.mouse-x, self.mouse-y); }
+        changed has-hover => { if self.has-hover { Keys.on = false; } }
     }
     menu := MovieMenu { movie: root.movie; }
     VerticalLayout {
@@ -235,8 +239,8 @@ component MovieCard inherits Rectangle {
             if root.movie.played: SeenBadge { }
             Rectangle {
                 border-radius: 8px;
-                border-width: 2px;
-                border-color: ta.has-hover ? Theme.accent : transparent;
+                border-width: root.focused ? 4px : 2px;
+                border-color: ta.has-hover || root.focused ? Theme.accent : transparent;
                 animate border-color { duration: 150ms; }
             }
         }
@@ -256,9 +260,35 @@ component MovieGrid {
     property <int> cols: max(1, floor((root.width + root.gap) / (root.card-w + root.gap)));
     height: ceil(root.movies.length / root.cols) * (root.card-h + root.gap);
 
+    // film scelto con la tastiera, -1 se nessuno, e dove si trova
+    in-out property <int> cursor: -1;
+    out property <length> cursor-y: floor(max(0, root.cursor) / root.cols) * (root.card-h + root.gap);
+    out property <length> cursor-h: root.card-h;
+
+    // Falso se il tasto non serve qui, o se si sale oltre la prima riga.
+    public function key(k: string) -> bool {
+        if root.movies.length == 0 { return false; }
+        if k == Key.Return {
+            if !Keys.on || root.cursor < 0 { return false; }
+            root.clicked(root.movies[root.cursor].id);
+            return true;
+        }
+        if k != Key.LeftArrow && k != Key.RightArrow && k != Key.UpArrow && k != Key.DownArrow { return false; }
+        if !Keys.on || root.cursor < 0 {
+            Keys.on = true;
+            root.cursor = max(0, root.cursor);
+            return true;
+        }
+        if k == Key.UpArrow && root.cursor < root.cols { return false; }
+        let step = k == Key.LeftArrow ? -1 : k == Key.RightArrow ? 1 : k == Key.UpArrow ? -root.cols : root.cols;
+        root.cursor = clamp(root.cursor + step, 0, root.movies.length - 1);
+        return true;
+    }
+
     for m[i] in root.movies: MovieCard {
         x: mod(i, root.cols) * (root.card-w + root.gap);
         y: floor(i / root.cols) * (root.card-h + root.gap);
+        focused: Keys.on && i == root.cursor;
         movie: m;
         clicked => { root.clicked(m.id); }
     }
@@ -348,6 +378,8 @@ export struct Row {
 // Locandina grande senza testo: il titolo compare al passaggio.
 component PosterCard inherits Rectangle {
     in property <Movie> movie;
+    in property <bool> focused;
+    property <bool> active: ta.has-hover || root.focused;
     callback clicked();
     init => { Posters.want(root.movie.id); }
     width: 190px;
@@ -366,9 +398,9 @@ component PosterCard inherits Rectangle {
     }
     Image { source: root.movie.poster; width: 100%; height: 100%; image-fit: cover; }
     Rectangle {
-        background: ta.has-hover ? @linear-gradient(180deg, transparent 55%, #000000d8 100%) : transparent;
+        background: root.active ? @linear-gradient(180deg, transparent 55%, #000000d8 100%) : transparent;
     }
-    if ta.has-hover: Text {
+    if root.active: Text {
         x: 12px;
         y: parent.height - 40px;
         width: parent.width - 24px;
@@ -385,10 +417,12 @@ component PosterCard inherits Rectangle {
         background: Theme.accent;
     }
     if root.movie.played: SeenBadge { }
+    if root.focused: Rectangle { border-radius: 10px; border-width: 4px; border-color: Theme.accent; }
     ta := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
         pointer-event(e) => { menu.open(e, self.mouse-x, self.mouse-y); }
+        changed has-hover => { if self.has-hover { Keys.on = false; } }
     }
     menu := MovieMenu { movie: root.movie; }
 }
@@ -408,6 +442,22 @@ component HomeRow inherits Rectangle {
         + (root.ranked && root.idx.length == 10 ? 105px : 0px));
     property <length> off: 0px;
     height: 322px;
+
+    // locandina scelta con la tastiera, -1 se nessuna: la riga scorre per farla vedere intera
+    in property <int> cursor: -1;
+    function reveal() {
+        if root.cursor < 0 { return; }
+        let left = root.cursor * root.pitch;
+        if root.cursor == root.idx.length - 1 {
+            root.off = -root.max-off;
+        } else if left + root.off < 0px {
+            root.off = -left;
+        } else if left + root.pitch + root.off > root.width {
+            root.off = max(-root.max-off, root.width - left - root.pitch);
+        }
+    }
+    init => { root.reveal(); }
+    changed cursor => { root.reveal(); }
 
     // x e y espliciti: senza, Slint centra il testo e le locandine lo coprono
     Text { x: 0; y: 0; height: 28px; text: root.title; color: Theme.text; font-size: 20px; font-weight: 700; vertical-alignment: center; }
@@ -436,6 +486,7 @@ component HomeRow inherits Rectangle {
                 // solo le card in vista, più 4 per lato: le frecce scorrono di 3
                 if root.off + n * root.pitch > -5 * root.pitch && root.off + n * root.pitch < root.width + 4 * root.pitch: PosterCard {
                     x: !root.ranked ? 0px : n == 9 ? 205px : 100px;
+                    focused: n == root.cursor;
                     movie: root.movies[i];
                     clicked => { root.clicked(root.movies[i].id); }
                 }
@@ -467,7 +518,11 @@ component ChipButton inherits Rectangle {
     in property <string> text;
     in property <bool> selected;
     in property <length> widest: 10000px;
+    // scelta con la tastiera
+    in property <bool> focused;
     callback clicked();
+    border-width: root.focused ? 3px : 0px;
+    border-color: white;
     width: min(label.preferred-width + 36px, root.widest);
     height: 36px;
     border-radius: 18px;
@@ -496,6 +551,9 @@ component DetailPage inherits Rectangle {
 
     background: Theme.bg;
 
+    // pulsante scelto con la tastiera: 0 il primo (Riprendi o Riproduci), 1 "Dall'inizio"
+    property <int> button;
+
     // Raccoglie i clic che non toccano nulla, per non farli arrivare alla griglia sotto.
     TouchArea { }
     FocusScope {
@@ -503,6 +561,18 @@ component DetailPage inherits Rectangle {
         key-pressed(e) => {
             if e.text == Key.Escape { root.back(); return accept; }
             if e.modifiers.control && e.text == "f" { root.find(); return accept; }
+            // non se si tiene premuto l'Invio che ha aperto la scheda
+            if e.text == Key.Return && !e.repeat {
+                root.play(root.detail.id, root.button == 0 ? root.detail.position : 0);
+                return accept;
+            }
+            if e.text == Key.LeftArrow { Keys.on = true; root.button = 0; return accept; }
+            if e.text == Key.RightArrow { Keys.on = true; root.button = root.detail.resume != "" ? 1 : 0; return accept; }
+            if e.text == Key.UpArrow { sv.content-y = min(0px, sv.content-y + 120px); return accept; }
+            if e.text == Key.DownArrow {
+                sv.content-y = max(min(0px, sv.visible-height - sv.content-height), sv.content-y - 120px);
+                return accept;
+            }
             reject
         }
     }
@@ -593,11 +663,13 @@ component DetailPage inherits Rectangle {
                             if root.detail.resume != "": PillButton {
                                 text: "▶  " + root.detail.resume;
                                 primary: true;
+                                focused: root.button == 0;
                                 clicked => { root.play(root.detail.id, root.detail.position); }
                             }
                             PillButton {
                                 text: root.detail.resume != "" ? "Dall'inizio" : "▶  Riproduci";
                                 primary: root.detail.resume == "";
+                                focused: root.button == (root.detail.resume != "" ? 1 : 0);
                                 clicked => { root.play(root.detail.id, 0); }
                             }
                             if root.detail.trailer-url != "": PillButton {
@@ -717,6 +789,17 @@ component PersonPage inherits Rectangle {
         key-pressed(e) => {
             if e.text == Key.Escape { root.back(); return accept; }
             if e.modifiers.control && e.text == "f" { root.find(); return accept; }
+            if grid.key(e.text) {
+                // la griglia è in fondo alla pagina: si porta in vista il film scelto
+                let y = films.y + grid.y + grid.cursor-y;
+                if y < -sv.content-y {
+                    sv.content-y = -y;
+                } else if y + grid.cursor-h > sv.visible-height - sv.content-y {
+                    sv.content-y = sv.visible-height - y - grid.cursor-h;
+                }
+                return accept;
+            }
+            if e.text == Key.UpArrow { sv.content-y = 0; return accept; }
             reject
         }
     }
@@ -804,14 +887,14 @@ component PersonPage inherits Rectangle {
                 }
             }
 
-            VerticalLayout {
+            films := VerticalLayout {
                 padding: 44px;
                 padding-top: 24px;
                 spacing: 16px;
                 if root.movies.length > 0: SectionTitle {
                     text: root.movies.length == 1 ? "1 film sul server" : root.movies.length + " film sul server";
                 }
-                MovieGrid {
+                grid := MovieGrid {
                     movies: root.movies;
                     clicked(id) => { root.open-detail(id); }
                 }
@@ -841,6 +924,8 @@ component Chips inherits Rectangle {
     in property <[Row]> rows;
     in property <[int]> shown;
     in property <int> sel;
+    // posizione in `shown` della chip scelta con la tastiera, -1 se nessuna
+    in property <int> cursor: -1;
     in property <bool> centered;
     callback choose(int);
     height: 36px;
@@ -859,7 +944,13 @@ component Chips inherits Rectangle {
             height: 36px;
             spacing: 10px;
             alignment: start;
-            for i in root.shown: ChipButton {
+            for i[n] in root.shown: ChipButton {
+                focused: n == root.cursor;
+                changed focused => {
+                    if self.focused && root.overflow {
+                        fl.content-x = clamp(fl.content-x, -self.x, fl.width - self.x - self.width);
+                    }
+                }
                 // solo chip intere: quelle a cavallo del bordo spariscono finché non si scorre
                 visible: self.x + fl.content-x >= -1px && self.x + self.width + fl.content-x <= fl.width + 1px;
                 text: root.rows[i].title;
@@ -920,6 +1011,84 @@ component Home inherits Rectangle {
     property <Movie> hero: root.movies[root.hero-index];
     height: root.h;
 
+    // Scelta con la tastiera. Zona: -2 banner, -1 filtri, da 0 le righe (con un filtro attivo solo 0, la griglia).
+    property <int> zone: -2;
+    property <int> spot;
+    // zona visibile solo se si sta usando la tastiera e non la barra in alto
+    in property <bool> keys-here: true;
+    property <int> lit: Keys.on && root.keys-here ? root.zone : -9;
+    // si sale oltre il banner
+    callback leave-up();
+    // porta in vista una parte della pagina
+    callback reveal(length, length);
+
+    function go(zone: int, spot: int) {
+        root.zone = zone;
+        // passando a un'altra riga non si va oltre le locandine che si vedono
+        let last = zone == -2 ? 1 : zone == -1 ? root.filter-rows.length - 1
+            : root.sel >= 0 ? root.count - 1 : root.rows[zone].idx.length - 1;
+        root.spot = clamp(spot, 0, max(0, last));
+        if zone == -2 { root.reveal(0px, 0px); }
+        if zone == -1 { root.reveal(root.hero-h, root.bar-h); }
+        if zone >= 0 && root.sel < 0 { root.reveal(root.top + zone * root.row-h, root.row-h); }
+        if zone >= 0 && root.sel >= 0 { root.reveal(root.top + 44px + floor(root.spot / root.cols) * (root.ch + root.gap), root.ch + root.gap); }
+    }
+    // Primo elemento dei risultati, dopo aver scelto un genere.
+    public function enter-results() { root.go(0, 0); }
+
+    function open-poster(i: int, collection: bool) {
+        let id = collection ? root.collections[i].id : root.movies[i].id;
+        if id == "" { return; }
+        if collection { root.open-collection(id); } else { root.open(id); }
+    }
+
+    public function key(k: string) -> bool {
+        if root.movies.length == 0 { return false; }
+        if k == Key.Return {
+            if !Keys.on { return false; }
+            if root.zone == -2 {
+                if root.spot == 0 { root.play(root.hero.id, root.hero.position); } else { root.open(root.hero.id); }
+            } else if root.zone == -1 {
+                root.choose(root.filter-rows[root.spot]);
+            } else if root.sel >= 0 {
+                if root.spot < root.count { root.open-poster(root.chosen.all[root.spot], root.chosen.collections); }
+            } else if root.spot < root.rows[root.zone].idx.length {
+                root.open-poster(root.rows[root.zone].idx[root.spot], root.rows[root.zone].collections);
+            }
+            return true;
+        }
+        if k != Key.LeftArrow && k != Key.RightArrow && k != Key.UpArrow && k != Key.DownArrow { return false; }
+        if !Keys.on {
+            // si parte da ciò che si vede
+            Keys.on = true;
+            if root.scroll-y < root.hero-h / 2 {
+                root.go(-2, 0);
+            } else if root.sel < 0 {
+                root.go(clamp(ceil((root.scroll-y - root.top) / root.row-h), 0, root.rows.length - 1), 0);
+            } else {
+                root.go(0, max(0, ceil((root.scroll-y - root.top - 44px) / (root.ch + root.gap))) * root.cols);
+            }
+            return true;
+        }
+        if k == Key.LeftArrow { root.go(root.zone, root.spot - 1); return true; }
+        if k == Key.RightArrow { root.go(root.zone, root.spot + 1); return true; }
+        // locandine che si vedono in una riga
+        let seen = floor((root.width - 64px + root.gap) / (root.cw + root.gap)) - 1;
+        if k == Key.UpArrow {
+            if root.zone == -2 { root.leave-up(); return true; }
+            if root.zone == -1 { root.go(-2, 0); return true; }
+            if root.sel >= 0 && root.spot >= root.cols { root.go(0, root.spot - root.cols); return true; }
+            if root.sel >= 0 || root.zone == 0 { root.go(-1, 0); return true; }
+            root.go(root.zone - 1, min(root.spot, seen));
+            return true;
+        }
+        if root.zone == -2 { root.go(-1, 0); return true; }
+        if root.zone == -1 { root.go(0, 0); return true; }
+        if root.sel >= 0 { root.go(0, root.spot + root.cols); return true; }
+        if root.zone < root.rows.length - 1 { root.go(root.zone + 1, min(root.spot, seen)); }
+        return true;
+    }
+
     // banner (posizione esplicita: senza, Slint lo centra nella pagina)
     Rectangle {
         x: 0;
@@ -958,10 +1127,11 @@ component Home inherits Rectangle {
                 spacing: 12px;
                 PillButton {
                     primary: true;
+                    focused: root.lit == -2 && root.spot == 0;
                     text: root.hero.position > 0 ? "▶  Riprendi" : "▶  Guarda";
                     clicked => { root.play(root.hero.id, root.hero.position); }
                 }
-                PillButton { text: "Dettagli"; clicked => { root.open(root.hero.id); } }
+                PillButton { text: "Dettagli"; focused: root.lit == -2 && root.spot == 1; clicked => { root.open(root.hero.id); } }
             }
         }
     }
@@ -982,6 +1152,7 @@ component Home inherits Rectangle {
                 idx: r.idx;
                 movies: r.collections ? root.collections : root.movies;
                 ranked: r.ranked;
+                cursor: root.lit == k ? root.spot : -1;
                 clicked(id) => { if r.collections { root.open-collection(id); } else { root.open(id); } }
             }
         }
@@ -1006,6 +1177,7 @@ component Home inherits Rectangle {
             // come le righe: una schermata sopra, due sotto
             if cell.y + cell.height > root.scroll-y - root.view-h && cell.y < root.scroll-y + 2 * root.view-h: PosterCard {
                 movie: grid.items[i];
+                focused: root.lit == 0 && n == root.spot;
                 clicked => { if grid.collections { root.open-collection(grid.items[i].id); } else { root.open(grid.items[i].id); } }
             }
         }
@@ -1020,6 +1192,7 @@ component Home inherits Rectangle {
         rows: root.rows;
         shown: root.filter-rows;
         sel: root.sel;
+        cursor: root.lit == -1 ? root.spot : -1;
         choose(i) => { root.choose(i); }
     }
 }
@@ -1096,8 +1269,54 @@ export component AppWindow inherits Window {
     function find() {
         root.detail-open = false;
         root.person-open = false;
+        root.bar = -1;
         search-box.focus();
         search-box.select-all();
+    }
+
+    // Barra in alto, scelta con la tastiera: 0 "Generi", 1 account, -1 altrove.
+    property <int> bar: -1;
+
+    // Porta in vista una parte della pagina (con altezza 0: la mette in cima).
+    function reveal(y: length, h: length) {
+        if y < -sv.content-y {
+            sv.content-y = -y;
+        } else if y + h > sv.visible-height - sv.content-y {
+            sv.content-y = max(sv.visible-height - y - h, sv.visible-height - sv.content-height);
+        }
+    }
+
+    // Esc nella libreria: toglie la ricerca, poi il filtro.
+    function step-back() {
+        if root.search != "" {
+            root.search = "";
+            root.search-changed();
+        } else if root.home-sel >= 0 {
+            root.home-sel = -1;
+            sv.content-y = 0;
+        }
+        root.bar = -1;
+        keys.focus();
+    }
+
+    // Tasti della libreria, fuori dal campo di ricerca. Falso se il tasto non serve.
+    function library-key(k: string) -> bool {
+        if k == Key.Escape { root.step-back(); return true; }
+        if root.bar >= 0 && Keys.on {
+            if k == Key.Return { if root.bar == 0 { genre-menu.show(); } else { user-menu.show(); } return true; }
+            if k == Key.RightArrow { root.bar = 1; return true; }
+            if k == Key.LeftArrow { if root.bar == 1 { root.bar = 0; } else { root.find(); } return true; }
+            if k == Key.DownArrow { root.bar = -1; }
+            return true;
+        }
+        root.bar = -1;
+        if root.search == "" { return home.key(k); }
+        if results.key(k) {
+            root.reveal(lib.y + results.y + results.cursor-y, results.cursor-h);
+            return true;
+        }
+        if k == Key.UpArrow { root.find(); return true; }
+        return false;
     }
 
     // Clic su "Pellicola": home con tutte le righe, dall'inizio.
@@ -1201,12 +1420,13 @@ export component AppWindow inherits Window {
     Rectangle {
         property <bool> shown: root.logged-in && !root.playing && !root.detail-open && !root.person-open;
         visible: self.shown;
-        // chiusa una scheda o un film i tasti tornano qui
-        changed shown => { if self.shown { keys.focus(); } }
+        // chiusa una scheda o un film i tasti tornano qui (con Ctrl+F vanno alla ricerca)
+        changed shown => { if self.shown && !search-box.has-focus { keys.focus(); } }
         // sta sotto a tutto: riceve solo i clic che non toccano nulla
         keys := FocusScope {
             key-pressed(e) => {
                 if e.modifiers.control && e.text == "f" { root.find(); return accept; }
+                if root.library-key(e.text) { return accept; }
                 reject
             }
         }
@@ -1234,7 +1454,28 @@ export component AppWindow inherits Window {
                     width: 300px;
                     placeholder-text: "Cerca titolo, genere, regista, attore";
                     text <=> root.search;
-                    edited => { root.search-changed(); }
+                    edited => {
+                        results.cursor = -1;
+                        sv.content-y = 0;
+                        root.search-changed();
+                    }
+                    // Dal campo si scende ai risultati, o alla home se è vuoto.
+                    key-pressed(e) => {
+                        if e.text == Key.Escape { root.step-back(); return accept; }
+                        if e.text == Key.DownArrow || (e.text == Key.Return && root.search != "") {
+                            keys.focus();
+                            Keys.on = false;
+                            root.library-key(Key.DownArrow);
+                            return accept;
+                        }
+                        if e.text == Key.RightArrow && root.search == "" {
+                            keys.focus();
+                            Keys.on = true;
+                            root.bar = 0;
+                            return accept;
+                        }
+                        reject
+                    }
                 }
                 genre-btn := Rectangle {
                     property <bool> selected: root.search == "" && root.home-sel >= root.rows.length;
@@ -1242,6 +1483,8 @@ export component AppWindow inherits Window {
                     height: 40px;
                     border-radius: 20px;
                     background: self.selected ? Theme.accent : genre-ta.has-hover ? #ffffff2e : #ffffff17;
+                    border-width: Keys.on && root.bar == 0 ? 3px : 0px;
+                    border-color: white;
                     accessible-role: button;
                     accessible-label: "Generi";
                     accessible-action-default => { genre-menu.show(); }
@@ -1263,13 +1506,32 @@ export component AppWindow inherits Window {
                         // se la finestra è bassa la lista scorre
                         height: min(root.genres.length * 40px + 12px, root.height - 90px);
                         close-policy: close-on-click-outside;
-                        Rectangle {
+                        genre-box := Rectangle {
                             background: Theme.surface;
                             border-radius: 12px;
                             border-width: 1px;
                             border-color: #ffffff20;
                             drop-shadow-blur: 18px;
                             drop-shadow-color: #00000090;
+                            property <int> cursor;
+                            FocusScope {
+                                init => { self.focus(); }
+                                key-pressed(e) => {
+                                    if e.text == Key.Escape { genre-menu.close(); return accept; }
+                                    if e.text == Key.Return {
+                                        root.choose-genre(parent.cursor);
+                                        root.bar = -1;
+                                        home.enter-results();
+                                        genre-menu.close();
+                                        return accept;
+                                    }
+                                    if e.text != Key.UpArrow && e.text != Key.DownArrow { return reject; }
+                                    Keys.on = true;
+                                    parent.cursor = clamp(parent.cursor + (e.text == Key.UpArrow ? -1 : 1), 0, root.genres.length - 1);
+                                    genre-sv.content-y = clamp(genre-sv.content-y, genre-sv.visible-height - (parent.cursor + 1) * 40px, -parent.cursor * 40px);
+                                    accept
+                                }
+                            }
                             genre-sv := ScrollView {
                                 x: 6px;
                                 y: 6px;
@@ -1281,6 +1543,7 @@ export component AppWindow inherits Window {
                                     y: i * 40px;
                                     width: genre-sv.visible-width;
                                     text: g.title;
+                                    focused: i == genre-box.cursor;
                                     text-color: root.home-sel == root.rows.length + i ? Theme.accent : Theme.text;
                                     clicked => {
                                         root.choose-genre(i);
@@ -1325,6 +1588,8 @@ export component AppWindow inherits Window {
                     height: 40px;
                     border-radius: 20px;
                     background: user-ta.has-hover ? #ffffff2e : #ffffff17;
+                    border-width: Keys.on && root.bar == 1 ? 3px : 0px;
+                    border-color: white;
                     accessible-role: button;
                     accessible-label: "Account di " + root.user-name;
                     accessible-action-default => { user-menu.show(); }
@@ -1337,17 +1602,34 @@ export component AppWindow inherits Window {
                         x: parent.width - 200px;
                         y: parent.height + 8px;
                         width: 200px;
-                        Rectangle {
+                        user-box := Rectangle {
                             background: Theme.surface;
                             border-radius: 12px;
                             border-width: 1px;
                             border-color: #ffffff20;
                             drop-shadow-blur: 18px;
                             drop-shadow-color: #00000090;
+                            property <int> cursor;
+                            FocusScope {
+                                init => { self.focus(); }
+                                key-pressed(e) => {
+                                    if e.text == Key.Escape { user-menu.close(); return accept; }
+                                    if e.text == Key.Return {
+                                        // senza evidenziazione Invio non fa nulla: qui c'è "Esci"
+                                        if Keys.on { if parent.cursor == 0 { root.refresh(); } else { root.logout(); } }
+                                        user-menu.close();
+                                        return accept;
+                                    }
+                                    if e.text != Key.UpArrow && e.text != Key.DownArrow { return reject; }
+                                    Keys.on = true;
+                                    parent.cursor = e.text == Key.UpArrow ? 0 : 1;
+                                    accept
+                                }
+                            }
                             VerticalLayout {
                                 padding: 6px;
-                                MenuRow { text: "Aggiorna libreria"; clicked => { root.refresh(); } }
-                                MenuRow { text: "Esci"; text-color: Theme.danger; clicked => { root.logout(); } }
+                                MenuRow { text: "Aggiorna libreria"; focused: user-box.cursor == 0; clicked => { root.refresh(); } }
+                                MenuRow { text: "Esci"; focused: user-box.cursor == 1; text-color: Theme.danger; clicked => { root.logout(); } }
                                 Rectangle { height: 13px; Rectangle { height: 1px; background: #ffffff20; } }
                                 HorizontalLayout {
                                     padding-left: 12px;
@@ -1384,6 +1666,9 @@ export component AppWindow inherits Window {
                     hero-text: root.hero-text;
                     scroll-y: -sv.content-y;
                     sel: root.home-sel;
+                    keys-here: root.bar < 0;
+                    leave-up => { root.bar = 0; }
+                    reveal(y, h) => { root.reveal(y, h); }
                     open(id) => { root.open-detail(id); }
                     open-collection(id) => { root.open-collection(id); }
                     play(id, start) => { root.play(id, start); }
@@ -1402,7 +1687,7 @@ export component AppWindow inherits Window {
                         clicked(id) => { root.open-person(id); }
                     }
                     if root.people.length > 0 && root.shown.length > 0: SectionTitle { text: "Film"; }
-                    MovieGrid {
+                    results := MovieGrid {
                         // senza ricerca la griglia è nascosta: niente card, niente locandine da scaricare
                         movies: root.search != "" ? root.shown : [];
                         clicked(id) => { root.open-detail(id); }
