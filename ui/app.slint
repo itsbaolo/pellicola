@@ -1,3 +1,4 @@
+import "font/Jost.ttf";
 import { LineEdit, ScrollView } from "std-widgets.slint";
 import { Theme, PillButton, Keys } from "theme.slint";
 import { PlayerPage, Playback, Chapter, MenuOption } from "player.slint";
@@ -111,7 +112,7 @@ component MenuRow inherits Rectangle {
     accessible-role: button;
     accessible-label: root.text;
     accessible-action-default => { root.clicked(); }
-    Text { x: 12px; text: root.text; color: root.text-color; font-weight: 600; vertical-alignment: center; }
+    Text { x: 12px; text: root.text; color: root.text-color; font-weight: 500; vertical-alignment: center; }
     ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
@@ -173,7 +174,7 @@ component SeenBadge inherits Rectangle {
         height: 24px;
         border-radius: 12px;
         background: Theme.accent;
-        Text { text: "✓"; color: Theme.on-accent; font-size: 14px; font-weight: 800; }
+        Text { text: "✓"; color: Theme.on-accent; font-size: 15px; font-weight: 600; }
     }
 }
 
@@ -242,7 +243,7 @@ component MovieCard inherits Rectangle {
             }
         }
         Text { text: root.movie.title; color: Theme.text; overflow: elide; }
-        Text { text: root.movie.year; color: Theme.muted; font-size: 12px; }
+        Text { text: root.movie.year; color: Theme.muted; font-size: 13px; }
     }
 }
 
@@ -334,8 +335,8 @@ component PersonCardView inherits Rectangle {
                 animate border-color { duration: 150ms; }
             }
         }
-        Text { text: root.person.name; color: Theme.text; font-size: 13px; overflow: elide; horizontal-alignment: root.round ? center : left; }
-        Text { text: root.person.credit; color: Theme.muted; font-size: 12px; overflow: elide; horizontal-alignment: root.round ? center : left; }
+        Text { text: root.person.name; color: Theme.text; font-size: 14px; overflow: elide; horizontal-alignment: root.round ? center : left; }
+        Text { text: root.person.credit; color: Theme.muted; font-size: 13px; overflow: elide; horizontal-alignment: root.round ? center : left; }
     }
 }
 
@@ -360,7 +361,7 @@ component PersonGrid {
 component SectionTitle inherits Text {
     color: Theme.text;
     font-size: 20px;
-    font-weight: 700;
+    font-weight: 500;
 }
 
 // Riga della home.
@@ -407,7 +408,7 @@ component PosterCard inherits Rectangle {
         width: parent.width - 24px;
         text: root.movie.title;
         color: white;
-        font-weight: 700;
+        font-weight: 500;
         overflow: elide;
     }
     if root.movie.duration > 0 && root.movie.position > 0: Rectangle {
@@ -461,7 +462,7 @@ component HomeRow inherits Rectangle {
     changed cursor => { root.reveal(); }
 
     // x e y espliciti: senza, Slint centra il testo e le locandine lo coprono
-    Text { x: 0; y: 0; height: 28px; text: root.title; color: Theme.text; font-size: 20px; font-weight: 700; vertical-alignment: center; }
+    Text { x: 0; y: 0; height: 28px; text: root.title; color: Theme.text; font-size: 20px; font-weight: 500; vertical-alignment: center; }
     TouchArea {
         y: 32px;
         height: 290px;
@@ -531,7 +532,7 @@ component ChipButton inherits Rectangle {
     accessible-role: button;
     accessible-label: root.text;
     accessible-action-default => { root.clicked(); }
-    label := Text { width: root.width - 34px; text: root.text; color: root.selected ? Theme.on-accent : Theme.text; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
+    label := Text { width: root.width - 34px; text: root.text; color: root.selected ? Theme.on-accent : Theme.text; font-weight: 500; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
     ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
@@ -610,8 +611,8 @@ component Stat inherits Rectangle {
         padding-bottom: 10px;
         padding-left: 18px;
         padding-right: 18px;
-        Text { text: root.value; color: Theme.text; font-size: 23px; font-weight: 700; }
-        Text { text: root.label; color: #ffffffcc; font-size: 12px; }
+        Text { text: root.value; color: Theme.text; font-size: 23px; font-weight: 500; }
+        Text { text: root.label; color: #ffffffcc; font-size: 13px; }
     }
 }
 
@@ -675,7 +676,7 @@ component BackButton inherits Rectangle {
     accessible-label: "Indietro";
     accessible-action-default => { root.clicked(); }
     if ta.has-hover: Rectangle { border-radius: 20px; background: #ffffff30; }
-    Text { text: "←"; color: Theme.text; font-size: 18px; font-weight: 600; }
+    Text { text: "←"; color: Theme.text; font-size: 18px; font-weight: 500; }
     ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
@@ -773,10 +774,10 @@ component DetailPage inherits TintedPage {
                                 text: root.detail.title;
                                 color: Theme.text;
                                 font-size: root.title-size;
-                                font-weight: 800;
+                                font-weight: 500;
                                 wrap: word-wrap;
                             }
-                            Text { text: root.detail.meta; color: root.soft; font-size: 15px; wrap: word-wrap; }
+                            Text { text: root.detail.meta; color: root.soft; font-size: 16px; wrap: word-wrap; }
                         }
 
                         HorizontalLayout {
@@ -790,15 +791,14 @@ component DetailPage inherits TintedPage {
                         if root.detail.tagline != "": Text {
                             text: "«" + root.detail.tagline + "»";
                             color: root.soft;
-                            font-italic: true;
-                            font-size: 15px;
+                            font-size: 16px;
                             wrap: word-wrap;
                         }
 
                         Text {
                             text: root.detail.loading ? "Caricamento..." : root.detail.overview;
                             color: root.detail.loading ? root.soft : Theme.text;
-                            font-size: 16px;
+                            font-size: 17px;
                             wrap: word-wrap;
                         }
 
@@ -875,11 +875,11 @@ component DetailPage inherits TintedPage {
                     SectionTitle { text: "Scheda tecnica"; }
                     for f in root.file.facts: HorizontalLayout {
                         spacing: 20px;
-                        Text { text: f.label; width: 130px; color: Theme.muted; font-size: 14px; }
+                        Text { text: f.label; width: 130px; color: Theme.muted; font-size: 15px; }
                         Text {
                             text: f.value;
                             color: Theme.text;
-                            font-size: 14px;
+                            font-size: 15px;
                             wrap: word-wrap;
                             horizontal-stretch: 1;
                         }
@@ -902,7 +902,7 @@ component PersonPage inherits TintedPage {
     saturation: root.profile.saturation;
 
     // biografia: altezza da accorciata, se supera quella misura, se è aperta per intero
-    property <length> bio-h: 172px;
+    property <length> bio-h: 174px;
     property <bool> long;
     property <bool> whole;
 
@@ -966,10 +966,10 @@ component PersonPage inherits TintedPage {
                                 text: root.profile.name;
                                 color: Theme.text;
                                 font-size: root.title-size;
-                                font-weight: 800;
+                                font-weight: 500;
                                 wrap: word-wrap;
                             }
-                            if root.profile.about != "": Text { text: root.profile.about; color: root.soft; font-size: 15px; wrap: word-wrap; }
+                            if root.profile.about != "": Text { text: root.profile.about; color: root.soft; font-size: 16px; wrap: word-wrap; }
                         }
 
                         HorizontalLayout {
@@ -979,18 +979,18 @@ component PersonPage inherits TintedPage {
                             if root.movies.length > 0: Stat { value: root.movies.length + " film"; label: "Sul server"; background: root.panel; }
                         }
 
-                        if root.profile.loading: Text { text: "Caricamento..."; color: root.soft; font-size: 16px; }
+                        if root.profile.loading: Text { text: "Caricamento..."; color: root.soft; font-size: 17px; }
                         if !root.profile.loading && !root.profile.collection && root.profile.overview == "": Text {
                             text: "Nessuna biografia sul server.";
                             color: root.soft;
-                            font-size: 16px;
+                            font-size: 17px;
                         }
                         // Le biografie possono essere lunghissime: accorciate, i film restano in vista.
                         if root.profile.overview != "": bio := Text {
                             height: root.whole ? self.preferred-height : min(self.preferred-height, root.bio-h);
                             text: root.profile.overview;
                             color: Theme.text;
-                            font-size: 16px;
+                            font-size: 17px;
                             wrap: word-wrap;
                             overflow: elide;
                             init => { root.long = self.preferred-height > root.bio-h; }
@@ -1227,8 +1227,8 @@ component Home inherits Rectangle {
             alignment: end;
             padding-bottom: 44px;
             spacing: 12px;
-            Text { text: root.hero.position > 0 ? "CONTINUA A GUARDARE" : "IN EVIDENZA"; color: Theme.accent; font-size: 13px; font-weight: 700; letter-spacing: 2px; horizontal-alignment: center; }
-            if root.hero-logo.width == 0: Text { text: root.hero.title; color: white; font-size: 60px; font-weight: 800; horizontal-alignment: center; overflow: elide; }
+            Text { text: root.hero.position > 0 ? "Continua a guardare" : "In evidenza"; color: #ffffffc8; font-size: 17px; font-weight: 500; horizontal-alignment: center; }
+            if root.hero-logo.width == 0: Text { text: root.hero.title; color: white; font-size: 60px; font-weight: 500; horizontal-alignment: center; overflow: elide; }
             if root.hero-logo.width > 0: HorizontalLayout {
                 alignment: center;
                 padding-top: 6px;
@@ -1246,13 +1246,13 @@ component Home inherits Rectangle {
             Text {
                 text: root.hero.year + "  ·  " + floor(root.hero.duration / 3600) + " h " + floor(mod(root.hero.duration, 3600) / 60) + " min";
                 color: #ffffffb0;
-                font-size: 15px;
+                font-size: 16px;
                 horizontal-alignment: center;
             }
             HorizontalLayout {
                 alignment: center;
                 // due righe: con max-height il layout riserva lo stesso lo spazio del testo intero
-                Text { text: root.hero-text; width: min(680px, root.width - 64px); height: min(44px, self.preferred-height); color: #ffffffd8; font-size: 15px; wrap: word-wrap; overflow: elide; horizontal-alignment: center; }
+                Text { text: root.hero-text; width: min(680px, root.width - 64px); height: min(48px, self.preferred-height); color: #ffffffd8; font-size: 16px; wrap: word-wrap; overflow: elide; horizontal-alignment: center; }
             }
             HorizontalLayout {
                 alignment: center;
@@ -1299,7 +1299,7 @@ component Home inherits Rectangle {
             text: root.chosen.title + "  ·  " + root.count + (grid.collections ? " collezioni" : " film");
             color: Theme.text;
             font-size: 20px;
-            font-weight: 700;
+            font-weight: 500;
         }
         for i[n] in root.chosen.all: cell := Rectangle {
             x: 32px + mod(n, root.cols) * (root.cw + root.gap);
@@ -1348,7 +1348,7 @@ component NavLink inherits Rectangle {
     accessible-role: button;
     accessible-label: root.text;
     accessible-action-default => { root.clicked(); }
-    label := Text { x: 14px; text: root.text; color: root.selected ? Theme.accent : Theme.text; font-weight: 600; }
+    label := Text { x: 14px; text: root.text; color: root.selected ? Theme.accent : Theme.text; font-weight: 500; }
     // disegnata: nel carattere dell'app il simbolo non c'è
     if root.menu: Path {
         x: parent.width - 24px;
@@ -1437,7 +1437,8 @@ export component AppWindow inherits Window {
     min-width: 800px;
     min-height: 560px;
     background: Theme.bg;
-    default-font-family: "Segoe UI";
+    default-font-family: "Jost";
+    default-font-size: 15px;
 
     in-out property <bool> logged-in: false;
     in-out property <string> server-url;
@@ -1659,8 +1660,8 @@ export component AppWindow inherits Window {
                     VerticalLayout {
                         padding: 36px;
                         spacing: 10px;
-                        Text { text: "Pellicola"; color: Theme.accent; font-size: 34px; font-weight: 800; }
-                        Text { text: "Accedi al tuo server Jellyfin"; color: Theme.muted; font-size: 15px; }
+                        Text { text: "Pellicola"; color: Theme.accent; font-size: 34px; font-weight: 600; }
+                        Text { text: "Accedi al tuo server Jellyfin"; color: Theme.muted; font-size: 16px; }
                         Rectangle { height: 8px; }
                         Text { text: "Indirizzo server"; color: Theme.text; }
                         LineEdit {
@@ -1795,7 +1796,7 @@ export component AppWindow inherits Window {
                     text: "Pellicola";
                     color: home-ta.has-hover ? Theme.accent-hover : Theme.accent;
                     font-size: 24px;
-                    font-weight: 800;
+                    font-weight: 600;
                     vertical-alignment: center;
                     accessible-role: button;
                     accessible-label: "Torna alla home";
@@ -1932,7 +1933,7 @@ export component AppWindow inherits Window {
                                     Text {
                                         text: root.user-name + "\n" + root.server-url + "\nPellicola " + root.app-version;
                                         color: Theme.muted;
-                                        font-size: 12px;
+                                        font-size: 13px;
                                         wrap: word-wrap;
                                     }
                                 }
@@ -1970,7 +1971,7 @@ export component AppWindow inherits Window {
                             x: 10px;
                             width: parent.width - 20px;
                             text: g.title;
-                            font-weight: 600;
+                            font-weight: 500;
                             color: genre-ta.has-hover || root.home-sel == root.rows.length + i ? Theme.accent : Theme.text;
                             overflow: elide;
                         }

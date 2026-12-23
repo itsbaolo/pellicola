@@ -183,12 +183,12 @@ component SkipButton inherits RoundButton {
         commands: root.forward ? "M 49 17 L 61 26 L 49 35 Z" : "M 51 17 L 39 26 L 51 35 Z";
     }
     Text {
-        // le cifre stanno un po' sotto il centro della riga di testo, e l'1 ha uno spazio vuoto davanti
+        // l'1 ha uno spazio vuoto davanti
         x: (parent.width - self.width) / 2 - self.font-size * 0.05;
-        y: (parent.height - self.height) / 2 - self.font-size * 0.06;
+        y: (parent.height - self.height) / 2;
         text: "10";
         font-size: root.size * 0.2;
-        font-weight: 800;
+        font-weight: 600;
         color: Theme.text;
     }
 }
@@ -291,7 +291,7 @@ component Timeline inherits Rectangle {
         tip := Text {
             text: Playback.clock(root.pointed * Playback.duration) + (parent.chapter != "" ? "  ·  " + parent.chapter : "");
             color: Theme.text;
-            font-size: 13px;
+            font-size: 14px;
         }
     }
     if root.active && Playback.preview-ratio > 0: Rectangle {
@@ -341,14 +341,14 @@ component MenuRow inherits Rectangle {
         if root.time != "": Text {
             width: 56px;
             text: root.time;
-            font-size: 13px;
+            font-size: 14px;
             color: Theme.muted;
             vertical-alignment: center;
         }
         Text {
             text: root.text;
-            font-size: 15px;
-            font-weight: root.selected ? 700 : 400;
+            font-size: 16px;
+            font-weight: root.selected ? 600 : 400;
             color: root.selected ? Theme.text : #c3c9d4;
             vertical-alignment: center;
             overflow: elide;
@@ -370,7 +370,7 @@ component ChoiceRow inherits HorizontalLayout {
     padding-right: 4px;
     spacing: 4px;
     opacity: root.enabled ? 1 : 0.35;
-    Text { text: root.label; font-size: 15px; color: #c3c9d4; vertical-alignment: center; horizontal-stretch: 1; }
+    Text { text: root.label; font-size: 16px; color: #c3c9d4; vertical-alignment: center; horizontal-stretch: 1; }
     for option[i] in root.options: VerticalLayout {
         alignment: center;
         Rectangle {
@@ -392,8 +392,8 @@ component ChoiceRow inherits HorizontalLayout {
             }
             name := Text {
                 text: option;
-                font-size: 14px;
-                font-weight: i == root.current ? 700 : 400;
+                font-size: 15px;
+                font-weight: i == root.current ? 600 : 400;
                 color: i == root.current ? Theme.text : #c3c9d4;
             }
             ta := TouchArea { mouse-cursor: root.enabled ? pointer : default; clicked => { parent.pick(); } }
@@ -414,7 +414,7 @@ component DelayRow inherits HorizontalLayout {
     height: 40px;
     padding-left: 12px;
     padding-right: 4px;
-    Text { text: "Ritardo"; font-size: 15px; color: #c3c9d4; vertical-alignment: center; horizontal-stretch: 1; }
+    Text { text: "Ritardo"; font-size: 16px; color: #c3c9d4; vertical-alignment: center; horizontal-stretch: 1; }
     VerticalLayout {
         alignment: center;
         RoundButton { size: 30px; icon-size: 12px; flat: true; icon: "\u{e738}"; label: "Anticipa"; clicked => { root.change(root.value - root.step); } }
@@ -424,7 +424,7 @@ component DelayRow inherits HorizontalLayout {
         accessible-role: button;
         accessible-label: "Ritardo " + Playback.signed(root.value) + ", azzera";
         accessible-action-default => { root.change(0); }
-        Text { text: Playback.signed(root.value); font-size: 14px; font-weight: root.value == 0 ? 400 : 700; color: Theme.text; }
+        Text { text: Playback.signed(root.value); font-size: 15px; font-weight: root.value == 0 ? 400 : 600; color: Theme.text; }
         TouchArea { mouse-cursor: pointer; clicked => { root.change(0); } }
     }
     VerticalLayout {
@@ -571,8 +571,8 @@ component InfoRow inherits HorizontalLayout {
     in property <string> value;
     accessible-role: text;
     accessible-label: root.label + ": " + root.value;
-    Text { width: 130px; text: root.label; font-size: 13px; color: Theme.muted; }
-    Text { text: root.value != "" ? root.value : "—"; font-size: 13px; color: Theme.text; }
+    Text { width: 130px; text: root.label; font-size: 14px; color: Theme.muted; }
+    Text { text: root.value != "" ? root.value : "—"; font-size: 14px; color: Theme.text; }
 }
 
 // Informazioni tecniche sul film in corso: resta visibile anche quando la barra sparisce.
@@ -625,12 +625,12 @@ component PlayerBar inherits Rectangle {
         width: min(root.width * 0.55, buttons.x - 72px);
         height: self.preferred-height;
         spacing: 4px;
-        Text { text: Playback.meta; color: #a9b0bd; font-size: 14px; font-weight: 600; }
-        Text { text: Playback.title; color: white; font-size: 34px; font-weight: 800; overflow: elide; }
+        Text { text: Playback.meta; color: #a9b0bd; font-size: 15px; font-weight: 500; }
+        Text { text: Playback.title; color: white; font-size: 34px; font-weight: 500; overflow: elide; }
         if Playback.paused && Playback.overview != "": Text {
             text: Playback.overview;
             color: Theme.text;
-            font-size: 15px;
+            font-size: 16px;
             wrap: word-wrap;
             height: min(64px, self.preferred-height);
             overflow: elide;
@@ -651,14 +651,14 @@ component PlayerBar inherits Rectangle {
         RoundButton { icon: "\u{e740}"; label: "Schermo intero"; clicked => { root.toggle-fullscreen(); } }
     }
     Timeline { x: 48px; y: root.height - 86px; width: root.width - 96px; }
-    Text { x: 48px; y: root.height - 54px; text: Playback.clock(Playback.position); color: #a9b0bd; font-size: 13px; font-weight: 600; }
+    Text { x: 48px; y: root.height - 54px; text: Playback.clock(Playback.position); color: #a9b0bd; font-size: 14px; font-weight: 500; }
     Text {
         x: root.width - 48px - self.width;
         y: root.height - 54px;
         text: "−" + Playback.clock(Playback.duration - Playback.position);
         color: #a9b0bd;
-        font-size: 13px;
-        font-weight: 600;
+        font-size: 14px;
+        font-weight: 500;
     }
     if root.menu != "": Menu {
         x: root.width - self.width - 48px;
@@ -756,12 +756,12 @@ export component PlayerPage inherits Rectangle {
                     width: min(520px, parent.width - 96px);
                     height: self.preferred-height;
                     spacing: 12px;
-                    Text { text: Playback.title; color: Theme.muted; font-size: 15px; font-weight: 600; horizontal-alignment: center; overflow: elide; }
+                    Text { text: Playback.title; color: Theme.muted; font-size: 16px; font-weight: 500; horizontal-alignment: center; overflow: elide; }
                     Text {
                         text: Playback.error;
                         color: Theme.text;
                         font-size: 22px;
-                        font-weight: 700;
+                        font-weight: 500;
                         horizontal-alignment: center;
                         wrap: word-wrap;
                     }

@@ -30,7 +30,9 @@ Copy-Item "target\$target\release\pellicola.exe", $dll, 'LICENSE' $out
 # Licenze dei componenti inclusi, con i testi uguali riportati una volta sola.
 $mpv = (Get-Item $dll).VersionInfo.ProductVersion
 $text = @("libmpv-2.dll $mpv (GPL)",
-    'Sorgenti: https://github.com/mpv-player/mpv e https://github.com/shinchiro/mpv-winbuild-cmake', '')
+    'Sorgenti: https://github.com/mpv-player/mpv e https://github.com/shinchiro/mpv-winbuild-cmake', '',
+    'Carattere Jost (OFL-1.1) https://github.com/indestructible-type/Jost', '',
+    [IO.File]::ReadAllText("$PSScriptRoot\ui\font\OFL.txt").Trim(), '')
 $files = foreach ($p in $meta.packages | Where-Object { $_.id -ne $app.id }) {
     $text += "$($p.name) $($p.version) ($($p.license)) $($p.repository)"
     Get-ChildItem (Split-Path $p.manifest_path) -File |
