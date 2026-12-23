@@ -32,13 +32,24 @@ struct AuthUser {
     name: String,
 }
 
-/// Pulisce l'indirizzo inserito: aggiunge http:// se manca e toglie la / finale.
+/// Protocollo di un indirizzo scritto senza: https per i nomi di dominio, o la password viaggerebbe in chiaro su
+/// Internet; http per i server di casa (numeri, nomi locali) e per chi indica la porta, dove https di solito non c'è.
+fn default_scheme(address: &str) -> &'static str {
+    let host = address.split('/').next().unwrap_or("");
+    let public = match host.rsplit_once('.') {
+        Some((_, last)) => !host.contains(':') && !matches!(last.to_lowercase().as_str(), "local" | "lan" | "home" | "internal"),
+        None => false,
+    };
+    if public && host.parse::<std::net::Ipv4Addr>().is_err() { "https" } else { "http" }
+}
+
+/// Pulisce l'indirizzo inserito: aggiunge il protocollo se manca e toglie la / finale.
 pub fn normalize_url(input: &str) -> Result<String, String> {
     let s = input.trim();
     if s.is_empty() {
         return Err("Inserisci l'indirizzo del server".into());
     }
-    let (scheme, rest) = s.split_once("://").unwrap_or(("http", s));
+    let (scheme, rest) = s.split_once("://").unwrap_or_else(|| (default_scheme(s), s));
     let rest = rest.trim_end_matches('/');
     if !matches!(scheme, "http" | "https") || rest.is_empty() {
         return Err("Indirizzo del server non valido".into());
@@ -526,6 +537,14 @@ mod tests {
     fn normalizza_indirizzo() {
         assert_eq!(normalize_url(" 192.168.1.10:8096/ ").unwrap(), "http://192.168.1.10:8096");
         assert_eq!(normalize_url("https://media.casa").unwrap(), "https://media.casa");
+        // un dominio senza protocollo: mai in chiaro
+        assert_eq!(normalize_url("jellyfin.miodominio.it/").unwrap(), "https://jellyfin.miodominio.it");
+        assert_eq!(normalize_url("miodominio.it/jellyfin").unwrap(), "https://miodominio.it/jellyfin");
+        // in casa, con la porta o se lo chiede l'utente resta http
+        for s in ["192.168.1.10", "nas", "nas.local", "miodominio.it:8096"] {
+            assert_eq!(normalize_url(s).unwrap(), format!("http://{s}"));
+        }
+        assert_eq!(normalize_url("http://miodominio.it").unwrap(), "http://miodominio.it");
         assert!(normalize_url("   ").is_err());
         assert!(normalize_url("http://").is_err());
     }
