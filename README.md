@@ -53,6 +53,7 @@ flowchart LR
 | [Rust](https://www.rust-lang.org) | Tutta la logica dell'app |
 | [Slint](https://slint.dev) | L'interfaccia, disegnata in file `.slint` |
 | [libmpv](https://mpv.io) | La riproduzione, con decodifica sulla scheda video |
+| [Jost](https://github.com/indestructible-type/Jost) | Il carattere dei testi, incluso nell'app (licenza OFL) |
 | [reqwest](https://github.com/seanmonstar/reqwest) | Le richieste al server, fuori dal thread della finestra |
 | [keyring](https://github.com/open-source-cooperative/keyring-rs) | La sessione nel Gestore credenziali di Windows: si salva il token, mai la password |
 
