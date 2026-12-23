@@ -67,12 +67,13 @@ pub fn language(code: Option<&str>) -> String {
     name.into()
 }
 
+/// Basta una delle due misure: i film larghi sono più bassi, quelli quasi quadrati più stretti.
 fn resolution(m: &MediaStream) -> String {
-    match m.width.unwrap_or(0) {
-        w if w >= 3800 => "4K".into(),
-        w if w >= 1900 => "1080p".into(),
-        w if w >= 1260 => "720p".into(),
-        _ => format!("{}p", m.height.unwrap_or(0)),
+    match (m.width.unwrap_or(0), m.height.unwrap_or(0)) {
+        (w, h) if w >= 3800 || h >= 2000 => "4K".into(),
+        (w, h) if w >= 1900 || h >= 1000 => "1080p".into(),
+        (w, h) if w >= 1260 || h >= 700 => "720p".into(),
+        (_, h) => format!("{h}p"),
     }
 }
 
@@ -579,6 +580,18 @@ mod tests {
         assert_eq!(get("Audio"), Some("Italiano · Dolby Digital 5.1\nInglese · DTS 5.1"));
         assert_eq!(get("Sottotitoli"), Some("Italiano, Inglese"));
         assert_eq!(get("File"), Some("MKV · 4,8 GB"));
+    }
+
+    #[test]
+    fn risoluzione_da_larghezza_o_altezza() {
+        let name = |w: i32, h: i32| {
+            resolution(&serde_json::from_str(&format!(r#"{{"Index":0,"Type":"Video","Width":{w},"Height":{h}}}"#)).unwrap())
+        };
+        // cinemascope, 16:9, quasi quadrati
+        assert_eq!([name(3840, 1600), name(3840, 2160), name(3580, 2160)], ["4K"; 3]);
+        assert_eq!([name(1920, 800), name(1920, 1080), name(1440, 1080)], ["1080p"; 3]);
+        assert_eq!([name(1280, 536), name(960, 720)], ["720p"; 2]);
+        assert_eq!(name(720, 576), "576p");
     }
 
     #[test]
