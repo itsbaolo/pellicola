@@ -15,9 +15,9 @@
 
 | Parte | Cosa offre |
 |:---|:---|
-| **Home** | Film da riprendere, Top 10 dei più votati, consigliati, aggiunti di recente, ultime uscite e non ancora visti; i generi sono in un menu in alto |
+| **Home** | In cima un film in evidenza con il suo logo, poi film da riprendere, Top 10 dei più votati, consigliati, aggiunti di recente, ultime uscite e non ancora visti; i generi sono in un menu in alto |
 | **Ricerca** | Per titolo, genere, attore o sceneggiatore, anche senza accenti |
-| **Schede** | Pagina nel colore della locandina, con voti, trama, trailer, dati tecnici, cast e film simili; se il film ha più versioni si sceglie quale guardare |
+| **Schede** | Pagina nel colore della locandina, con lo sfondo del film che sfuma dietro ai testi, voti, trama, trailer, dati tecnici, cast e film simili; se il film ha più versioni si sceglie quale guardare |
 | **Persone** | Foto, biografia e gli altri film presenti sul server |
 | **Collezioni** | Quelle del server, riconosciute da sole: riga nella home, pagina con i film in ordine di uscita e "Fa parte di" nelle schede |
 | **Menu** | Tasto destro su una locandina: riprendi, segna come visto, rimuovi da "Continua a guardare" |
@@ -121,7 +121,7 @@ Le immagini le crea Jellyfin, non l'app. Si attivano sul server, nelle impostazi
 | `src/player.rs` | libmpv: comandi, stato, tracce |
 | `src/video.rs` | Il video disegnato sotto l'interfaccia |
 | `src/details.rs` | Testi di schede e profili |
-| `src/posters.rs` | Cache su disco delle locandine |
+| `src/posters.rs` | Cache su disco delle locandine, colore dominante e scelta dei loghi |
 | `ui/` | Interfaccia in Slint |
 
 I test si lanciano con `cargo test`.
