@@ -719,11 +719,26 @@ fn open_url(url: &str) -> Result<(), String> {
     if u.scheme() != "https" {
         return Err("Indirizzo non valido".into());
     }
-    std::process::Command::new("explorer")
-        .arg(u.as_str())
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| format!("Impossibile aprire il browser: {e}"))
+    // Non `explorer <indirizzo>`: se contiene "=", come quelli di YouTube, apre la cartella Documenti.
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn ShellExecuteW(
+            window: *const u16,
+            verb: *const u16,
+            file: *const u16,
+            args: *const u16,
+            dir: *const u16,
+            show: i32,
+        ) -> isize;
+    }
+    const SHOW_NORMAL: i32 = 1;
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let (verb, file) = (wide("open"), wide(u.as_str()));
+    let none = std::ptr::null();
+    // SAFETY: i due testi finiscono con zero e vivono fino al ritorno; gli altri parametri possono essere nulli.
+    let done = unsafe { ShellExecuteW(none, verb.as_ptr(), file.as_ptr(), none, none, SHOW_NORMAL) };
+    // per Windows fino a 32 è un errore
+    if done > 32 { Ok(()) } else { Err(format!("Impossibile aprire il browser (errore {done})")) }
 }
 
 /// Finché è attivo Windows non spegne lo schermo e non sospende il PC. Vale per il thread che chiama:
