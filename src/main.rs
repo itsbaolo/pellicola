@@ -1075,6 +1075,11 @@ fn main() -> Result<(), slint::PlatformError> {
                         // posizione, "Continua a guardare" e banner cambiano insieme
                         load_movies(&ui);
                         let fresh = to_movie(&it);
+                        // `load_movies` rifà solo la home: profilo, collezione e film simili restano aperti sotto
+                        update_cards(&ui, &id, |m| {
+                            m.position = fresh.position;
+                            m.played = fresh.played;
+                        });
                         let mut d = ui.get_detail();
                         if d.id == id.as_str() {
                             d.position = fresh.position;
