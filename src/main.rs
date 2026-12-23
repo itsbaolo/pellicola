@@ -435,10 +435,11 @@ fn open_detail(ui: &AppWindow, id: &str) {
         let similar = jellyfin::similar(&s, &dev, &id).unwrap_or_default();
         let poster = jellyfin::image(&s, &dev, &id, "Primary", 460).ok().and_then(|b| decode(&b));
 
+        let asked = id.clone();
         let _ = weak.upgrade_in_event_loop(move |ui| {
             // Nel frattempo si è aperto un altro film.
             let mut d = ui.get_detail();
-            if d.id != id.as_str() {
+            if d.id != asked.as_str() {
                 return;
             }
             match &item {
@@ -467,6 +468,16 @@ fn open_detail(ui: &AppWindow, id: &str) {
                 .collect();
             ui.set_similar(model(similar));
         });
+        // per ultimo: è solo un ornamento e non deve ritardare i dati
+        if let Some(buf) = jellyfin::image(&s, &dev, &id, "Backdrop", 1280).ok().and_then(|b| decode(&b)) {
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                let mut d = ui.get_detail();
+                if d.id == id.as_str() {
+                    d.backdrop = slint::Image::from_rgb8(buf);
+                    ui.set_detail(d);
+                }
+            });
+        }
     });
 }
 

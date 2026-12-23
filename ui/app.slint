@@ -66,6 +66,8 @@ export struct Detail {
     id: string,
     title: string,
     poster: image,
+    // sfondo del film, a destra dei testi; vuoto finché non arriva o se manca
+    backdrop: image,
     // colore dominante della locandina; saturazione 0 se non ce n'è uno
     hue: float,
     saturation: float,
@@ -730,7 +732,23 @@ component DetailPage inherits TintedPage {
 
             // Intestazione nel colore del film, che sfuma nella parte bassa della pagina
             Rectangle {
-                background: @linear-gradient(180deg, root.tone 0%, root.tone 50%, root.low 100%);
+                background: root.tone;
+                clip: true;
+
+                // sfondo del film: dietro ai testi resta appena accennato, si schiarisce solo dopo
+                Rectangle {
+                    // dove finiscono i testi, da 0 a 1 nella larghezza dell'immagine
+                    property <float> text-end: (root.side + root.poster-w + root.gap + root.text-w - self.x) / self.width;
+                    x: parent.width - self.width;
+                    y: 0;
+                    width: parent.width * 0.62;
+                    height: parent.height;
+                    opacity: root.detail.backdrop.width > 0 ? 1 : 0;
+                    animate opacity { duration: 400ms; }
+                    Image { source: root.detail.backdrop; width: 100%; height: 100%; image-fit: cover; }
+                    Rectangle { background: @linear-gradient(90deg, root.tone 0%, root.tone.with-alpha(0.84) parent.text-end, root.tone.with-alpha(0.3) 100%); }
+                }
+                Rectangle { background: @linear-gradient(180deg, root.low.with-alpha(0) 0%, root.low.with-alpha(0) 50%, root.low 100%); }
 
                 HorizontalLayout {
                     padding-left: root.side;
