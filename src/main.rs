@@ -283,7 +283,12 @@ fn load_movies(ui: &AppWindow) {
         // Film in evidenza: il primo della prima riga (iniziato, altrimenti consigliato). I Top 10 possono essere già visti.
         let hero_i = rows.iter().find(|(t, _)| t != details::TOP).and_then(|(_, v)| v.first().copied());
         let hero = items.as_ref().ok().zip(hero_i).map(|(v, i)| v[i].id.clone());
+        // Usciti nel frattempo, o entrati con un altro utente: questi non sono i suoi film.
+        let asked = s.clone();
+        let current = move || jellyfin::load_session().as_ref() == Some(&asked);
+        let still = current.clone();
         let _ = weak.upgrade_in_event_loop(move |ui| match items {
+            _ if !still() => {}
             Ok(items) => {
                 ui.set_loading(false);
                 // al centro della pagina, se la libreria è vuota
@@ -364,6 +369,9 @@ fn load_movies(ui: &AppWindow) {
             let backdrop = jellyfin::image(&s, &dev, &id, "Backdrop", 1280).ok().and_then(|b| decode(&b));
             // insieme, così il banner cambia una volta sola
             let _ = weak.upgrade_in_event_loop(move |ui| {
+                if !current() {
+                    return;
+                }
                 if let Some(buf) = logo {
                     ui.set_hero_logo(slint::Image::from_rgba8(buf));
                 }
@@ -906,6 +914,14 @@ fn main() -> Result<(), slint::PlatformError> {
         PEOPLE.set(Vec::new());
         COLLECTIONS.set(Vec::new());
         ui.set_collections(ModelRc::default());
+        ui.set_rows(ModelRc::default());
+        ui.set_genres(ModelRc::default());
+        ui.set_filter_rows(ModelRc::default());
+        ui.set_main_rows(ModelRc::default());
+        ui.set_home_sel(-1);
+        ui.set_hero_image(Default::default());
+        ui.set_hero_logo(Default::default());
+        ui.set_notice("".into());
         ui.set_search(SharedString::new());
         ui.set_detail_open(false);
         ui.set_person_open(false);
