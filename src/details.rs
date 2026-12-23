@@ -208,18 +208,27 @@ pub fn trailer(item: &Item) -> (String, bool) {
     }
 }
 
-/// Minuscole e senza accenti, così "citta" trova "Città" e "RAGAZZO" trova "ragazzo".
+/// Minuscole e senza accenti, così "citta" trova "Città", "RAGAZZO" trova "ragazzo" e "l'eterna" trova "L’eterna".
 pub fn fold(s: &str) -> String {
     s.chars()
         .flat_map(char::to_lowercase)
         .map(|c| match c {
-            'à' | 'á' | 'â' | 'ä' | 'ã' | 'å' => 'a',
-            'è' | 'é' | 'ê' | 'ë' => 'e',
-            'ì' | 'í' | 'î' | 'ï' => 'i',
-            'ò' | 'ó' | 'ô' | 'ö' | 'õ' => 'o',
-            'ù' | 'ú' | 'û' | 'ü' => 'u',
-            'ñ' => 'n',
-            'ç' => 'c',
+            'à' | 'á' | 'â' | 'ä' | 'ã' | 'å' | 'ā' | 'ă' | 'ą' => 'a',
+            'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ė' | 'ę' | 'ě' => 'e',
+            'ì' | 'í' | 'î' | 'ï' | 'ī' | 'ı' => 'i',
+            'ò' | 'ó' | 'ô' | 'ö' | 'õ' | 'ø' | 'ō' | 'ő' => 'o',
+            'ù' | 'ú' | 'û' | 'ü' | 'ū' | 'ů' | 'ű' => 'u',
+            'ý' | 'ÿ' => 'y',
+            'ñ' | 'ń' | 'ň' => 'n',
+            'ç' | 'ć' | 'č' => 'c',
+            'ś' | 'š' | 'ş' | 'ș' => 's',
+            'ź' | 'ż' | 'ž' => 'z',
+            'ď' | 'đ' => 'd',
+            'ť' | 'ţ' | 'ț' => 't',
+            'ł' => 'l',
+            'ř' => 'r',
+            'ğ' => 'g',
+            '‘' | '’' => '\'',
             c => c,
         })
         .collect()
@@ -634,6 +643,12 @@ mod tests {
         assert!(matches(&key, "hiiragi"));
         // i produttori non contano
         assert!(!matches(&key, "suzuki"));
+
+        // apostrofo tipografico nel titolo, o nella ricerca; lettere di altre lingue
+        assert!(matches(&fold("L’eterna giovinezza"), "l'eterna"));
+        assert!(matches(&fold("C'era una volta"), "c’era"));
+        assert!(matches(&fold("Miloš Forman"), "milos forman"));
+        assert!(matches(&fold("Krzysztof Kieślowski"), "kieslowski"));
 
         // regista assente, come sul server di casa: si trova dallo sceneggiatore
         let senza_regia = film(
