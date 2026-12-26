@@ -178,15 +178,20 @@ component SeenBadge inherits Rectangle {
     }
 }
 
+// Locandina di un film o di una collezione. Nelle griglie (`caption`) titolo e anno stanno sotto;
+// nella home è più grande e il titolo compare sopra al passaggio.
 component MovieCard inherits Rectangle {
     in property <Movie> movie;
     in property <bool> focused;
+    in property <bool> caption;
+    property <bool> active: ta.has-hover || root.focused;
+    property <length> radius: root.caption ? 8px : 10px;
     callback clicked();
 
     init => { Posters.want(root.movie.id); }
 
-    width: 160px;
-    height: 290px;
+    width: root.caption ? 160px : 190px;
+    height: root.caption ? 290px : 285px;
     accessible-role: button;
     accessible-label: root.movie.title;
     accessible-action-default => { root.clicked(); }
@@ -201,8 +206,8 @@ component MovieCard inherits Rectangle {
     VerticalLayout {
         spacing: 6px;
         Rectangle {
-            height: 240px;
-            border-radius: 8px;
+            height: root.caption ? 240px : 285px;
+            border-radius: root.radius;
             clip: true;
             background: Theme.surface;
             // Locandina non ancora arrivata (o assente): si legge il titolo.
@@ -216,16 +221,28 @@ component MovieCard inherits Rectangle {
                 vertical-alignment: center;
             }
             Image { source: root.movie.poster; width: 100%; height: 100%; image-fit: cover; }
-            Rectangle {
+            if root.caption: Rectangle {
                 background: ta.has-hover ? #0000005c : transparent;
                 animate background { duration: 150ms; }
             }
-            if ta.has-hover: Text {
+            if root.caption && ta.has-hover: Text {
                 text: "▶";
                 font-size: 42px;
                 color: white;
                 horizontal-alignment: center;
                 vertical-alignment: center;
+            }
+            if !root.caption && root.active: Rectangle {
+                background: @linear-gradient(180deg, transparent 55%, #000000d8 100%);
+                Text {
+                    x: 12px;
+                    y: parent.height - 40px;
+                    width: parent.width - 24px;
+                    text: root.movie.title;
+                    color: white;
+                    font-weight: 500;
+                    overflow: elide;
+                }
             }
             if root.movie.duration > 0 && root.movie.position > 0: Rectangle {
                 x: 0;
@@ -235,15 +252,15 @@ component MovieCard inherits Rectangle {
                 background: Theme.accent;
             }
             if root.movie.played: SeenBadge { }
-            Rectangle {
-                border-radius: 8px;
+            if root.caption || root.focused: Rectangle {
+                border-radius: root.radius;
                 border-width: root.focused ? 4px : 2px;
-                border-color: ta.has-hover || root.focused ? Theme.accent : transparent;
+                border-color: root.active ? Theme.accent : transparent;
                 animate border-color { duration: 150ms; }
             }
         }
-        Text { text: root.movie.title; color: Theme.text; overflow: elide; }
-        Text { text: root.movie.year; color: Theme.muted; font-size: 13px; }
+        if root.caption: Text { text: root.movie.title; color: Theme.text; overflow: elide; }
+        if root.caption: Text { text: root.movie.year; color: Theme.muted; font-size: 13px; }
     }
 }
 
@@ -284,6 +301,7 @@ component MovieGrid {
     }
 
     for m[i] in root.movies: MovieCard {
+        caption: true;
         x: mod(i, root.cols) * (root.card-w + root.gap);
         y: floor(i / root.cols) * (root.card-h + root.gap);
         focused: Keys.on && i == root.cursor;
@@ -377,58 +395,6 @@ export struct Row {
     ranked: bool,
 }
 
-// Locandina grande senza testo: il titolo compare al passaggio.
-component PosterCard inherits Rectangle {
-    in property <Movie> movie;
-    in property <bool> focused;
-    property <bool> active: ta.has-hover || root.focused;
-    callback clicked();
-    init => { Posters.want(root.movie.id); }
-    width: 190px;
-    height: 285px;
-    border-radius: 10px;
-    clip: true;
-    background: Theme.surface;
-    if root.movie.poster.width == 0: Text {
-        width: parent.width - 20px;
-        height: 100%;
-        text: root.movie.title;
-        color: Theme.muted;
-        wrap: word-wrap;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-    }
-    Image { source: root.movie.poster; width: 100%; height: 100%; image-fit: cover; }
-    Rectangle {
-        background: root.active ? @linear-gradient(180deg, transparent 55%, #000000d8 100%) : transparent;
-    }
-    if root.active: Text {
-        x: 12px;
-        y: parent.height - 40px;
-        width: parent.width - 24px;
-        text: root.movie.title;
-        color: white;
-        font-weight: 500;
-        overflow: elide;
-    }
-    if root.movie.duration > 0 && root.movie.position > 0: Rectangle {
-        x: 0;
-        y: parent.height - 5px;
-        height: 5px;
-        width: parent.width * min(1, root.movie.position / root.movie.duration);
-        background: Theme.accent;
-    }
-    if root.movie.played: SeenBadge { }
-    if root.focused: Rectangle { border-radius: 10px; border-width: 4px; border-color: Theme.accent; }
-    ta := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-        pointer-event(e) => { menu.open(e, self.mouse-x, self.mouse-y); }
-        changed has-hover => { if self.has-hover { Keys.on = false; } }
-    }
-    menu := MovieMenu { movie: root.movie; }
-}
-
 // Riga che scorre in orizzontale: frecce ai bordi e rotella orizzontale (o touchpad).
 // La rotella verticale non è presa dalla riga, così la pagina scorre.
 component HomeRow inherits Rectangle {
@@ -486,7 +452,7 @@ component HomeRow inherits Rectangle {
                     font-weight: 900;
                 }
                 // solo le card in vista, più 4 per lato: le frecce scorrono di 3
-                if root.off + n * root.pitch > -5 * root.pitch && root.off + n * root.pitch < root.width + 4 * root.pitch: PosterCard {
+                if root.off + n * root.pitch > -5 * root.pitch && root.off + n * root.pitch < root.width + 4 * root.pitch: MovieCard {
                     x: !root.ranked ? 0px : n == 9 ? 205px : 100px;
                     focused: n == root.cursor;
                     movie: root.movies[i];
@@ -1307,7 +1273,7 @@ component Home inherits Rectangle {
             width: root.cw;
             height: root.ch;
             // come le righe: una schermata sopra, due sotto
-            if cell.y + cell.height > root.scroll-y - root.view-h && cell.y < root.scroll-y + 2 * root.view-h: PosterCard {
+            if cell.y + cell.height > root.scroll-y - root.view-h && cell.y < root.scroll-y + 2 * root.view-h: MovieCard {
                 movie: grid.items[i];
                 focused: root.lit == 0 && n == root.spot;
                 clicked => { if grid.collections { root.open-collection(grid.items[i].id); } else { root.open(grid.items[i].id); } }
