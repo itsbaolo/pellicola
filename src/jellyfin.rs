@@ -306,6 +306,13 @@ fn get(s: &Session, device_id: &str, path: &str) -> Result<reqwest::blocking::Re
     )
 }
 
+/// Come `offline`: il messaggio di reqwest è in inglese e non si mostra.
+fn get_json<T: serde::de::DeserializeOwned>(s: &Session, device_id: &str, path: &str) -> Result<T, String> {
+    get(s, device_id, path)?
+        .json()
+        .map_err(|e| if e.is_timeout() { NO_ANSWER } else { "Risposta del server non valida" }.into())
+}
+
 pub fn movies(s: &Session, device_id: &str) -> Result<Vec<Item>, String> {
     let path = format!(
         // Senza CollapseBoxSetItems=false, se l'utente "raggruppa i film in collezioni"
@@ -314,20 +321,16 @@ pub fn movies(s: &Session, device_id: &str) -> Result<Vec<Item>, String> {
          &Fields=OriginalTitle,Genres,People,DateCreated,Overview",
         s.user_id
     );
-    let r: ItemsResponse = get(s, device_id, &path)?.json().map_err(|e| format!("Risposta non valida: {e}"))?;
-    Ok(r.items)
+    Ok(get_json::<ItemsResponse>(s, device_id, &path)?.items)
 }
 
 pub fn item(s: &Session, device_id: &str, id: &str) -> Result<Item, String> {
-    get(s, device_id, &format!("/Users/{}/Items/{id}", s.user_id))?
-        .json()
-        .map_err(|e| format!("Risposta non valida: {e}"))
+    get_json(s, device_id, &format!("/Users/{}/Items/{id}", s.user_id))
 }
 
 pub fn similar(s: &Session, device_id: &str, id: &str) -> Result<Vec<Item>, String> {
     let path = format!("/Items/{id}/Similar?userId={}&limit=12", s.user_id);
-    let r: ItemsResponse = get(s, device_id, &path)?.json().map_err(|e| format!("Risposta non valida: {e}"))?;
-    Ok(r.items)
+    Ok(get_json::<ItemsResponse>(s, device_id, &path)?.items)
 }
 
 /// Scheda di un attore, sceneggiatore o regista.
@@ -351,9 +354,7 @@ pub struct PersonDetails {
 }
 
 pub fn person(s: &Session, device_id: &str, id: &str) -> Result<PersonDetails, String> {
-    get(s, device_id, &format!("/Users/{}/Items/{id}", s.user_id))?
-        .json()
-        .map_err(|e| format!("Risposta non valida: {e}"))
+    get_json(s, device_id, &format!("/Users/{}/Items/{id}", s.user_id))
 }
 
 /// Film del server in cui compare la persona, dal più recente.
@@ -363,16 +364,14 @@ pub fn person_movies(s: &Session, device_id: &str, id: &str) -> Result<Vec<Item>
          &SortBy=ProductionYear,SortName&SortOrder=Descending&Fields=OriginalTitle,Genres,People",
         s.user_id
     );
-    let r: ItemsResponse = get(s, device_id, &path)?.json().map_err(|e| format!("Risposta non valida: {e}"))?;
-    Ok(r.items)
+    Ok(get_json::<ItemsResponse>(s, device_id, &path)?.items)
 }
 
 /// Collezioni del server (BoxSet), per nome: solo i dati, i film li dà `collection_movies`.
 pub fn collections(s: &Session, device_id: &str) -> Result<Vec<Item>, String> {
     let path =
         format!("/Users/{}/Items?IncludeItemTypes=BoxSet&Recursive=true&SortBy=SortName&Fields=Overview", s.user_id);
-    let r: ItemsResponse = get(s, device_id, &path)?.json().map_err(|e| format!("Risposta non valida: {e}"))?;
-    Ok(r.items)
+    Ok(get_json::<ItemsResponse>(s, device_id, &path)?.items)
 }
 
 /// Film di una collezione, in ordine di uscita.
@@ -382,8 +381,7 @@ pub fn collection_movies(s: &Session, device_id: &str, id: &str) -> Result<Vec<I
          &SortBy=PremiereDate,SortName",
         s.user_id
     );
-    let r: ItemsResponse = get(s, device_id, &path)?.json().map_err(|e| format!("Risposta non valida: {e}"))?;
-    Ok(r.items)
+    Ok(get_json::<ItemsResponse>(s, device_id, &path)?.items)
 }
 
 /// Immagine ridotta lato server: `kind` è Primary (locandina), Backdrop (sfondo) o Logo (titolo, trasparente).
@@ -742,6 +740,13 @@ mod tests {
         let addr = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
         let s = sessione(format!("http://{addr}"));
         assert_eq!(set_watched(&s, "dev1", "m1", true).unwrap_err(), "Server non raggiungibile");
+    }
+
+    #[test]
+    fn risposta_non_valida_in_italiano() {
+        let (url, server) = fake_server("200 OK", "<html>");
+        assert_eq!(movies(&sessione(url), "dev1").unwrap_err(), "Risposta del server non valida");
+        server.join().unwrap();
     }
 
     #[test]
