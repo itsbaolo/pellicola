@@ -160,11 +160,20 @@ fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
     ModelRc::new(VecModel::from(items))
 }
 
+/// Unisce con un punto le parti note.
+fn dotted(parts: &[String]) -> String {
+    parts.iter().filter(|s| !s.is_empty()).map(String::as_str).collect::<Vec<_>>().join("  ·  ")
+}
+
+/// "1999  ·  2 h 19 min", per il banner; vuoto se non si sa niente.
+fn year_and_duration(it: &jellyfin::Item) -> String {
+    let year = it.production_year.map(|y| y.to_string()).unwrap_or_default();
+    dotted(&[year, details::duration(it.run_time_ticks)])
+}
+
 /// "1999  ·  2 h 19 min  ·  VM14"
 fn meta(it: &jellyfin::Item) -> String {
-    let year = it.production_year.map(|y| y.to_string()).unwrap_or_default();
-    let parts = [year, details::duration(it.run_time_ticks), details::certification(it.official_rating.as_deref())];
-    parts.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("  ·  ")
+    dotted(&[year_and_duration(it), details::certification(it.official_rating.as_deref())])
 }
 
 /// Completa la scheda con i dati del singolo film.
@@ -172,7 +181,7 @@ fn fill_detail(d: &mut Detail, it: &jellyfin::Item) {
     let m = to_movie(it);
     let (trailer_url, trailer_search) = details::trailer(it);
     d.title = m.title;
-    d.meta = [meta(it), it.genres.join(", ")].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("  ·  ").into();
+    d.meta = dotted(&[meta(it), it.genres.join(", ")]).into();
     d.rating = it.community_rating.map(|r| format!("{r:.1}").replace('.', ",")).unwrap_or_default().into();
     d.critic = it.critic_rating.map(|c| format!("{c:.0}%")).unwrap_or_default().into();
 
@@ -344,6 +353,7 @@ fn load_movies(ui: &AppWindow) {
                         ui.set_hero_logo(Default::default());
                     }
                     ui.set_hero_index(i as i32);
+                    ui.set_hero_meta(year_and_duration(&items[i]).into());
                     ui.set_hero_text(items[i].overview.clone().unwrap_or_default().into());
                 }
                 let all = model(movies);
@@ -1193,6 +1203,14 @@ fn main() -> Result<(), slint::PlatformError> {
 mod tests {
     use super::*;
     use std::io::{Read, Write};
+
+    #[test]
+    fn anno_e_durata_solo_se_noti() {
+        let text = |json: &str| year_and_duration(&serde_json::from_str(json).unwrap());
+        assert_eq!(text(r#"{"Id":"1","Name":"A","ProductionYear":1999,"RunTimeTicks":83670260000}"#), "1999  ·  2 h 19 min");
+        assert_eq!(text(r#"{"Id":"1","Name":"A","ProductionYear":1999}"#), "1999");
+        assert_eq!(text(r#"{"Id":"1","Name":"A","RunTimeTicks":0}"#), "");
+    }
 
     /// Server finto con tre collezioni da due film: la seconda dà errore, la terza risponde dopo `slow`.
     fn fake_collections(slow: Duration) -> jellyfin::Session {

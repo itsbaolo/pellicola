@@ -1063,6 +1063,8 @@ component Home inherits Rectangle {
     in property <image> hero-image;
     // titolo disegnato; vuoto se manca o non si leggerebbe
     in property <image> hero-logo;
+    // "1999 · 2 h 19 min"
+    in property <string> hero-meta;
     in property <string> hero-text;
     // quanto è scorsa la pagina e quanto è alta la parte visibile
     in property <length> scroll-y;
@@ -1209,8 +1211,8 @@ component Home inherits Rectangle {
                     accessible-label: root.hero.title;
                 }
             }
-            Text {
-                text: root.hero.year + "  ·  " + floor(root.hero.duration / 3600) + " h " + floor(mod(root.hero.duration, 3600) / 60) + " min";
+            if root.hero-meta != "": Text {
+                text: root.hero-meta;
                 color: #ffffffb0;
                 font-size: 16px;
                 horizontal-alignment: center;
@@ -1429,6 +1431,8 @@ export component AppWindow inherits Window {
     in property <int> hero-index: -1;
     in property <image> hero-image;
     in property <image> hero-logo;
+    // "1999 · 2 h 19 min"
+    in property <string> hero-meta;
     in property <string> hero-text;
     in-out property <string> search;
     callback search-changed();
@@ -1700,6 +1704,7 @@ export component AppWindow inherits Window {
                 hero-index: root.hero-index;
                 hero-image: root.hero-image;
                 hero-logo: root.hero-logo;
+                hero-meta: root.hero-meta;
                 hero-text: root.hero-text;
                 scroll-y: -sv.content-y;
                 sel: root.home-sel;
