@@ -292,6 +292,7 @@ fn load_movies(ui: &AppWindow) {
         // Film in evidenza: il primo della prima riga (iniziato, altrimenti consigliato). I Top 10 possono essere già visti.
         let hero_i = rows.iter().find(|(t, _)| t != details::TOP).and_then(|(_, v)| v.first().copied());
         let hero = items.as_ref().ok().zip(hero_i).map(|(v, i)| v[i].id.clone());
+        let failed = items.is_err();
         // Usciti nel frattempo, o entrati con un altro utente: questi non sono i suoi film.
         let asked = s.clone();
         let current = move || jellyfin::load_session().as_ref() == Some(&asked);
@@ -302,15 +303,17 @@ fn load_movies(ui: &AppWindow) {
                 ui.set_loading(false);
                 // al centro della pagina, se la libreria è vuota
                 ui.set_status(if items.is_empty() { "Nessun film sul server" } else { "" }.into());
-                PEOPLE.set(index_people(&items));
                 if let Some(e) = missing {
                     ui.set_notice(format!("Non tutte le collezioni sono state caricate: {e}").into());
                 }
-                // Le locandine già scaricate restano: dopo un film l'elenco si ricarica.
-                let poster = |id: &str| {
-                    ui.get_movies().iter().chain(ui.get_collections().iter()).find(|m| m.id == id).map(|m| m.poster).unwrap_or_default()
+                // Dopo un film l'elenco si ricarica: restano le locandine già scaricate e gli attori con cui si cerca.
+                let card = |it: &jellyfin::Item| {
+                    let new = to_movie(it);
+                    match ui.get_movies().iter().chain(ui.get_collections().iter()).find(|m| m.id == new.id) {
+                        Some(old) => Movie { poster: old.poster, search: old.search, ..new },
+                        None => new,
+                    }
                 };
-                let card = |it: &jellyfin::Item| Movie { poster: poster(&it.id), ..to_movie(it) };
                 let movies: Vec<Movie> = items.iter().map(card).collect();
                 let covers: Vec<Movie> = collections.iter().map(|c| Movie { collection: true, ..card(&c.info) }).collect();
                 // Film senza locandina sul server: nessun tag, resta il riquadro con il titolo.
@@ -375,6 +378,7 @@ fn load_movies(ui: &AppWindow) {
             }
         });
         if let Some(id) = hero {
+            let current = current.clone();
             let logo = jellyfin::image(&s, &dev, &id, "Logo", 700).ok().and_then(|b| decode_logo(&b));
             let backdrop = jellyfin::image(&s, &dev, &id, "Backdrop", 1280).ok().and_then(|b| decode(&b));
             // insieme, così il banner cambia una volta sola
@@ -390,6 +394,23 @@ fn load_movies(ui: &AppWindow) {
                 }
             });
         }
+        if failed {
+            return;
+        }
+        // Per ultime, a home già visibile: fino a qui la ricerca non trova le persone.
+        let people = jellyfin::movies_with_people(&s, &dev);
+        let _ = weak.upgrade_in_event_loop(move |ui| match people {
+            _ if !current() => {}
+            Ok(items) => {
+                PEOPLE.set(index_people(&items));
+                for it in &items {
+                    let search = details::search_key(it);
+                    update_cards(&ui, &it.id, |m| m.search = search.as_str().into());
+                }
+                search_people(&ui);
+            }
+            Err(e) => ui.set_notice(format!("La ricerca non trova attori e autori: {e}").into()),
+        });
     });
 }
 

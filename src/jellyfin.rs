@@ -316,12 +316,22 @@ fn get_json<T: serde::de::DeserializeOwned>(s: &Session, device_id: &str, path: 
         .map_err(|e| if e.is_timeout() { NO_ANSWER } else { "Risposta del server non valida" }.into())
 }
 
+/// Film della libreria, senza le persone: per prepararle il server impiega più di un secondo (`movies_with_people`).
 pub fn movies(s: &Session, device_id: &str) -> Result<Vec<Item>, String> {
+    library(s, device_id, "OriginalTitle,Genres,DateCreated,Overview")
+}
+
+/// Gli stessi film con quello che serve alla ricerca, persone comprese.
+pub fn movies_with_people(s: &Session, device_id: &str) -> Result<Vec<Item>, String> {
+    library(s, device_id, "OriginalTitle,Genres,People")
+}
+
+fn library(s: &Session, device_id: &str, fields: &str) -> Result<Vec<Item>, String> {
     let path = format!(
         // Senza CollapseBoxSetItems=false, se l'utente "raggruppa i film in collezioni"
         // al posto dei film arrivano le raccolte, che non si possono riprodurre.
         "/Users/{}/Items?IncludeItemTypes=Movie&Recursive=true&SortBy=SortName&CollapseBoxSetItems=false\
-         &Fields=OriginalTitle,Genres,People,DateCreated,Overview",
+         &Fields={fields}",
         s.user_id
     );
     Ok(get_json::<ItemsResponse>(s, device_id, &path)?.items)
@@ -630,6 +640,17 @@ mod tests {
         assert_eq!(p.production_locations, ["Shawnee, Oklahoma, USA"]);
         assert_eq!(p.provider_ids.get("Imdb").map(String::as_str), Some("nm0000093"));
         assert!(server.join().unwrap().starts_with("GET /Users/u1/Items/p1 "));
+    }
+
+    #[test]
+    fn persone_chieste_a_parte() {
+        let body = r#"{"Items":[{"Id":"m1","Name":"Pulp Fiction","People":[{"Id":"p1","Name":"John Travolta","Type":"Actor"}]}]}"#;
+        let (url, handle) = fake_server("200 OK", body);
+        movies(&sessione(url), "dev1").unwrap();
+        assert!(!handle.join().unwrap().contains("People"));
+        let (url, handle) = fake_server("200 OK", body);
+        assert_eq!(movies_with_people(&sessione(url), "dev1").unwrap()[0].people[0].name, "John Travolta");
+        assert!(handle.join().unwrap().contains("Fields=OriginalTitle,Genres,People "));
     }
 
     #[test]
