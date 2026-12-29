@@ -43,14 +43,17 @@ fn default_scheme(address: &str) -> &'static str {
     if public && host.parse::<std::net::Ipv4Addr>().is_err() { "https" } else { "http" }
 }
 
-/// Pulisce l'indirizzo inserito: aggiunge il protocollo se manca e toglie la / finale.
+/// Pulisce l'indirizzo inserito: aggiunge il protocollo se manca e toglie la / finale e, se è copiato dal browser,
+/// la pagina aperta ("/web/index.html#/home").
 pub fn normalize_url(input: &str) -> Result<String, String> {
-    let s = input.trim();
+    let s = input.split(['?', '#']).next().unwrap_or("").trim();
     if s.is_empty() {
         return Err("Inserisci l'indirizzo del server".into());
     }
     let (scheme, rest) = s.split_once("://").unwrap_or_else(|| (default_scheme(s), s));
     let rest = rest.trim_end_matches('/');
+    let rest = rest.strip_suffix("/index.html").unwrap_or(rest);
+    let rest = rest.strip_suffix("/web").unwrap_or(rest).trim_end_matches('/');
     if !matches!(scheme, "http" | "https") || rest.is_empty() {
         return Err("Indirizzo del server non valido".into());
     }
@@ -545,6 +548,13 @@ mod tests {
         assert_eq!(normalize_url("http://miodominio.it").unwrap(), "http://miodominio.it");
         assert!(normalize_url("   ").is_err());
         assert!(normalize_url("http://").is_err());
+        // copiato dal browser
+        for page in ["/web", "/web/", "/web/index.html", "/web/#/home.html", "/web/index.html#!/details?id=1&serverId=2", "/?a=b"] {
+            assert_eq!(normalize_url(&format!("http://nas:8096{page}")).unwrap(), "http://nas:8096");
+            assert_eq!(normalize_url(&format!("miodominio.it/jellyfin{page}")).unwrap(), "https://miodominio.it/jellyfin");
+        }
+        assert_eq!(normalize_url("http://web").unwrap(), "http://web");
+        assert!(normalize_url("http:///web/#/home").is_err());
     }
 
     #[test]
