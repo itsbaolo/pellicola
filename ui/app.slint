@@ -267,6 +267,9 @@ component MovieCard inherits Rectangle {
 // Slint non ha un layout che va a capo da solo: le colonne si ricavano dalla larghezza.
 component MovieGrid {
     in property <[Movie]> movies;
+    // parte visibile della pagina, contata dalla cima della griglia; senza, si creano tutte le card
+    in property <length> scroll-y;
+    in property <length> view-h: 1000000px;
     callback clicked(string);
 
     property <length> card-w: 160px;
@@ -300,13 +303,18 @@ component MovieGrid {
         return true;
     }
 
-    for m[i] in root.movies: MovieCard {
-        caption: true;
+    for m[i] in root.movies: cell := Rectangle {
         x: mod(i, root.cols) * (root.card-w + root.gap);
         y: floor(i / root.cols) * (root.card-h + root.gap);
-        focused: Keys.on && i == root.cursor;
-        movie: m;
-        clicked => { root.clicked(m.id); }
+        width: root.card-w;
+        height: root.card-h;
+        // come nella home: una schermata sopra, due sotto
+        if cell.y + cell.height > root.scroll-y - root.view-h && cell.y < root.scroll-y + 2 * root.view-h: MovieCard {
+            caption: true;
+            focused: Keys.on && i == root.cursor;
+            movie: m;
+            clicked => { root.clicked(m.id); }
+        }
     }
 }
 
@@ -1734,6 +1742,8 @@ export component AppWindow inherits Window {
                 results := MovieGrid {
                     // senza ricerca la griglia è nascosta: niente card, niente locandine da scaricare
                     movies: root.search != "" ? root.shown : [];
+                    scroll-y: -sv.content-y - lib.y - self.y;
+                    view-h: sv.visible-height;
                     clicked(id) => { root.open-detail(id); }
                 }
             }
