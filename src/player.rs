@@ -48,7 +48,7 @@ const FORMAT_FLAG: c_int = 3;
 const FORMAT_DOUBLE: c_int = 5;
 /// Attesa senza ricevere dati oltre la quale il film è interrotto: mpv, scaricando con curl, aspetterebbe
 /// per sempre un server che non risponde (`network-timeout` non ha effetto).
-const STALL: Duration = Duration::from_secs(30);
+const STALL: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 30 });
 /// Attese più brevi non fanno comparire "Caricamento...": a ogni cambio di traccia mpv rilegge il file e si ferma
 /// un attimo. Non si evita con `cache-pause` o `cache-pause-wait`: con la rete lenta mpv non segnalerebbe più l'attesa.
 const BRIEF: Duration = Duration::from_millis(300);
@@ -69,6 +69,12 @@ pub struct Lib {
     _lib: Library,
 }
 
+#[cfg(test)]
+pub fn lib() -> Result<&'static Lib, String> {
+    Ok(tests::fake_lib())
+}
+
+#[cfg(not(test))]
 pub fn lib() -> Result<&'static Lib, String> {
     static LIB: OnceLock<Result<Lib, String>> = OnceLock::new();
     LIB.get_or_init(|| unsafe {
@@ -595,6 +601,221 @@ impl Player {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::RefCell;
+    use std::collections::VecDeque;
+
+    /// Cosa fa il mpv finto: un evento, o niente per un po'. Finiti i passi si chiude.
+    enum Step {
+        Event(Event),
+        Quiet(Duration),
+    }
+
+    /// Al posto di mpv: il suo indirizzo fa da `RawHandle`.
+    struct Fake {
+        steps: VecDeque<Step>,
+        /// Ultimo evento dato: deve vivere fino al successivo, come in mpv.
+        event: Event,
+        commands: Vec<String>,
+    }
+
+    pub fn fake_lib() -> &'static Lib {
+        unsafe extern "C" fn wait_event(h: RawHandle, _: f64) -> *const Event {
+            let fake = unsafe { &mut *(h as *mut Fake) };
+            fake.event = match fake.steps.pop_front() {
+                Some(Step::Event(e)) => e,
+                Some(Step::Quiet(left)) => {
+                    let nap = left.min(Duration::from_millis(10));
+                    std::thread::sleep(nap);
+                    if left > nap {
+                        fake.steps.push_front(Step::Quiet(left - nap));
+                    }
+                    signal(0)
+                }
+                None => signal(EVENT_SHUTDOWN),
+            };
+            &fake.event
+        }
+        unsafe extern "C" fn command_async(h: RawHandle, _: u64, mut args: *const *const c_char) -> c_int {
+            let mut words = Vec::new();
+            unsafe {
+                while !(*args).is_null() {
+                    words.push(CStr::from_ptr(*args).to_string_lossy().into_owned());
+                    args = args.add(1);
+                }
+                (*(h as *mut Fake)).commands.push(words.join(" "));
+            }
+            0
+        }
+        // `wait` non le usa
+        unsafe extern "C" fn create() -> RawHandle {
+            unreachable!()
+        }
+        unsafe extern "C" fn set_option_string(_: RawHandle, _: *const c_char, _: *const c_char) -> c_int {
+            unreachable!()
+        }
+        unsafe extern "C" fn observe_property(_: RawHandle, _: u64, _: *const c_char, _: c_int) -> c_int {
+            unreachable!()
+        }
+        unsafe extern "C" fn initialize(_: RawHandle) -> c_int {
+            unreachable!()
+        }
+        unsafe extern "C" fn render_create(_: *mut RawHandle, _: RawHandle, _: *mut video::Param) -> c_int {
+            unreachable!()
+        }
+        unsafe extern "C" fn render_callback(_: RawHandle, _: extern "C" fn(*mut c_void), _: *mut c_void) {
+            unreachable!()
+        }
+        unsafe extern "C" fn render_update(_: RawHandle) -> u64 {
+            unreachable!()
+        }
+        unsafe extern "C" fn render_render(_: RawHandle, _: *mut video::Param) -> c_int {
+            unreachable!()
+        }
+        unsafe extern "C" fn nothing(_: RawHandle) {}
+        static LIB: OnceLock<Lib> = OnceLock::new();
+        LIB.get_or_init(|| Lib {
+            create,
+            set_option_string,
+            initialize,
+            command_async,
+            wait_event,
+            observe_property,
+            terminate_destroy: nothing,
+            render_create,
+            render_set_update_callback: render_callback,
+            render_update,
+            render_render,
+            render_free: nothing,
+            _lib: libloading::os::windows::Library::this().unwrap().into(),
+        })
+    }
+
+    fn signal(id: c_int) -> Event {
+        Event { id, error: 0, reply_userdata: 0, data: std::ptr::null_mut() }
+    }
+
+    fn on(id: c_int) -> Step {
+        Step::Event(signal(id))
+    }
+
+    fn quiet(millis: u64) -> Step {
+        Step::Quiet(Duration::from_millis(millis))
+    }
+
+    /// Proprietà numero `id` di `OBSERVED` (da 1). La memoria non si libera: sono pochi byte, solo nei test.
+    fn property<T>(id: u64, format: c_int, value: T) -> Step {
+        let data = Box::into_raw(Box::new(value)) as *const c_void;
+        let property = Box::into_raw(Box::new(EventProperty { name: std::ptr::null(), format, data }));
+        Step::Event(Event { id: EVENT_PROPERTY_CHANGE, error: 0, reply_userdata: id, data: property as *mut c_void })
+    }
+
+    fn position(secs: f64) -> Step {
+        property(1, FORMAT_DOUBLE, secs)
+    }
+
+    fn length(secs: f64) -> Step {
+        property(2, FORMAT_DOUBLE, secs)
+    }
+
+    fn starved(yes: bool) -> Step {
+        property(6, FORMAT_FLAG, yes as c_int)
+    }
+
+    fn end_file(reason: c_int) -> Step {
+        let data = Box::into_raw(Box::new(EndFile { reason, error: 0 })) as *mut c_void;
+        Step::Event(Event { id: EVENT_END_FILE, error: 0, reply_userdata: 0, data })
+    }
+
+    struct Seen {
+        pos: f64,
+        end: End,
+        /// Senza ripetizioni di fila.
+        shown: Vec<Change>,
+        commands: Vec<String>,
+    }
+
+    /// Un film ripreso da 100 secondi, seguito da `Player::wait`.
+    fn play(steps: impl IntoIterator<Item = Step>, external: &[&str], chosen: bool) -> Seen {
+        let fake = Fake { steps: steps.into_iter().collect(), event: signal(0), commands: Vec::new() };
+        let raw = Box::into_raw(Box::new(fake));
+        let h = Handle(raw as RawHandle);
+        let control = Control { handle: Arc::new(Mutex::new(Some(h))), subtitles_chosen: Arc::new(chosen.into()) };
+        let player = Player { lib: fake_lib(), h, start: 100.0, control: control.clone() };
+        let (send, subtitles) = std::sync::mpsc::channel();
+        for url in external {
+            send.send((url.to_string(), "Titolo".into(), "ita".into())).unwrap();
+        }
+        let shown = RefCell::new(Vec::new());
+        let (pos, end) = player.wait(subtitles, std::sync::mpsc::channel().0, |c| shown.borrow_mut().push(c));
+        assert!(control.handle.lock().unwrap().is_none()); // dopo la fine i comandi non fanno nulla
+        let mut shown = shown.into_inner();
+        shown.dedup();
+        Seen { pos, end, shown, commands: unsafe { Box::from_raw(raw) }.commands }
+    }
+
+    #[test]
+    fn come_finisce_un_film() {
+        // chiuso prima di partire: resta il punto di ripresa
+        let s = play([on(EVENT_START_FILE)], &[], false);
+        assert!(s.pos == 100.0 && s.end == End::Closed && s.shown.is_empty());
+
+        let s = play([on(EVENT_PLAYBACK_RESTART), length(7200.0), position(7199.0), end_file(END_FILE_REASON_EOF)], &[], false);
+        assert!(s.pos == 7199.0 && s.end == End::Finished);
+
+        // rete caduta a metà: errore, ma mpv resta acceso finché non si riprova o si chiude
+        let s = play(
+            [on(EVENT_PLAYBACK_RESTART), length(7200.0), position(600.0), end_file(END_FILE_REASON_EOF), position(601.0)],
+            &[],
+            false,
+        );
+        assert!(s.pos == 601.0 && s.end == End::Closed);
+        assert!(s.shown.iter().any(|c| matches!(c, Change::Failed(why) if why.contains("interrotto"))));
+    }
+
+    #[test]
+    fn server_che_non_risponde() {
+        let s = play([on(EVENT_START_FILE), quiet(3000)], &[], false);
+        let [Change::Loading(true), Change::Failed(why)] = &s.shown[..] else { panic!("{:?}", s.shown) };
+        assert!(why.contains("non si apre"));
+        assert_eq!(s.commands, ["stop keep-playlist"]); // una volta sola
+        assert_eq!(s.pos, 100.0);
+    }
+
+    #[test]
+    fn rete_lenta_ma_viva() {
+        // finché arrivano dati il film non si ferma, anche oltre STALL
+        let data = || property(DOWNLOADED, FORMAT_DOUBLE, 1.0);
+        let s = play([on(EVENT_START_FILE), quiet(1200), data(), quiet(1200), data(), quiet(200)], &[], false);
+        assert_eq!(s.shown, [Change::Loading(true)]);
+        assert!(s.commands.is_empty());
+    }
+
+    #[test]
+    fn caricamento_solo_se_dura() {
+        let s = play([on(EVENT_PLAYBACK_RESTART), starved(true), starved(false), quiet(500)], &[], false);
+        assert_eq!(s.shown, [Change::Loading(false)]);
+        let s = play([on(EVENT_PLAYBACK_RESTART), starved(true), quiet(600), starved(false)], &[], false);
+        assert_eq!(s.shown, [Change::Loading(false), Change::Loading(true), Change::Loading(false)]);
+        // prima del primo fotogramma non conta
+        assert_eq!(play([starved(true), quiet(500)], &[], false).shown, []);
+    }
+
+    #[test]
+    fn sottotitoli_durante_il_film() {
+        // quelli in file separati si aggiungono a ogni apertura del file, anche dopo "Riprova"
+        let add = "sub-add http://nas/1.srt auto Titolo ita";
+        assert!(play([on(EVENT_START_FILE)], &["http://nas/1.srt"], false).commands.is_empty());
+        let s = play([on(EVENT_FILE_LOADED), quiet(20), on(EVENT_FILE_LOADED), quiet(20)], &["http://nas/1.srt"], false);
+        assert_eq!(s.commands, [add, add]);
+
+        // quelli adatti all'audio si accendono una volta sola, e mai dopo una scelta dal menu
+        let tracks = || {
+            let json = c"[{\"id\":1,\"type\":\"audio\",\"lang\":\"ita\",\"selected\":true},{\"id\":4,\"type\":\"sub\",\"lang\":\"ita\",\"title\":\"Forced\"}]";
+            property(9, FORMAT_STRING, json.as_ptr())
+        };
+        assert_eq!(play([tracks(), tracks()], &[], false).commands, ["set sid 4"]);
+        assert!(play([tracks()], &[], true).commands.is_empty());
+    }
 
     #[test]
     fn capitoli_di_mpv() {
