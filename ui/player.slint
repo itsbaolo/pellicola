@@ -86,7 +86,7 @@ export global Playback {
     }
     public function seek(to: float) {
         root.position = clamp(to, 0, root.duration);
-        root.command(["seek", "" + root.position, "absolute"]);
+        root.command(["seek", "" + root.position, "absolute+exact"]);
     }
     // Relativo: premendo più volte di fila mpv somma i salti.
     public function skip(seconds: float) {

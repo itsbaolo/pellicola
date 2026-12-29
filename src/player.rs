@@ -461,6 +461,9 @@ pub fn start(url: &str, auth_header: &str, start: f64, style: &SubtitleStyle) ->
     let options = [
         ("vo", "libmpv"),
         ("start", &format!("{start:.1}")),
+        // Si riprende dal punto più vicino che si apre subito, anche una decina di secondi prima: quello esatto in 4K
+        // costa un secondo. I salti dalla barra restano esatti (`+exact` in `Playback`).
+        ("hr-seek", "no"),
         ("http-header-fields", auth_header),
         // Con OpenGL su Windows i fotogrammi decodificati dalla scheda video passano dalla memoria.
         ("hwdec", "d3d11va-copy"),
