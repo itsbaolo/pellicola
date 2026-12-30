@@ -1,0 +1,71 @@
+// La finestra non ha la barra di Windows: qui ci sono i suoi comandi e la fascia da cui si trascina.
+import { Theme } from "theme.slint";
+
+// Stato della finestra, legato a quello vero in `AppWindow`.
+export global Frame {
+    in-out property <bool> minimized;
+    in-out property <bool> maximized;
+    in-out property <bool> full-screen;
+    // spazio che i comandi occupano a destra, margine compreso
+    out property <length> reserved: 138px;
+    callback drag();
+    callback close();
+}
+
+// Fascia vuota in cima a una pagina: si trascina come una barra del titolo.
+export component DragArea inherits TouchArea {
+    enabled: !Frame.full-screen;
+    moved => {
+        // un clic con la mano poco ferma non sposta la finestra
+        if self.pressed && abs(self.mouse-x - self.pressed-x) + abs(self.mouse-y - self.pressed-y) > 4px { Frame.drag(); }
+    }
+    double-clicked => { Frame.maximized = !Frame.maximized; }
+}
+
+component FrameButton inherits Rectangle {
+    in property <string> label;
+    in property <color> hover: #ffffff2e;
+    // disegnati: su Windows 10 il carattere delle icone può mancare
+    in property <string> shape;
+    callback clicked();
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    Rectangle {
+        x: 2px;
+        y: 20px;
+        width: 36px;
+        height: 36px;
+        border-radius: 7px;
+        background: ta.has-hover ? root.hover : transparent;
+        Path {
+            width: 10px;
+            height: 10px;
+            viewbox-width: 10;
+            viewbox-height: 10;
+            stroke: Theme.text;
+            stroke-width: 1.2px;
+            commands: root.shape;
+        }
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+// Riduci, ingrandisci e chiudi, nell'angolo in alto a destra. I clic valgono fino al bordo dello schermo.
+export component WindowButtons inherits Rectangle {
+    in property <brush> box: #1a1c23e0;
+    in property <length> radius: 8px;
+    y: 0;
+    width: Frame.reserved;
+    height: 76px;
+    Rectangle { x: 0; y: 18px; width: 120px; height: 40px; border-radius: root.radius; background: root.box; }
+    FrameButton { x: 0; width: 40px; label: "Riduci a icona"; shape: "M 0 5 L 10 5"; clicked => { Frame.minimized = true; } }
+    FrameButton {
+        x: 40px;
+        width: 40px;
+        label: Frame.maximized ? "Ripristina" : "Ingrandisci";
+        shape: Frame.maximized ? "M 0 2.5 L 7.5 2.5 L 7.5 10 L 0 10 Z M 2.5 2.5 L 2.5 0 L 10 0 L 10 7.5 L 7.5 7.5" : "M 0 0 L 10 0 L 10 10 L 0 10 Z";
+        clicked => { Frame.maximized = !Frame.maximized; }
+    }
+    FrameButton { x: 80px; width: root.width - 80px; label: "Chiudi"; hover: #d13438; shape: "M 0 0 L 10 10 M 10 0 L 0 10"; clicked => { Frame.close(); } }
+}

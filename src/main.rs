@@ -9,7 +9,7 @@ mod video;
 
 use jellyfin::TICKS_PER_SEC;
 use player::End;
-use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event};
+use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event, winit::platform::windows::WindowAttributesExtWindows};
 use slint::{Model, ModelRc, Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -793,6 +793,17 @@ fn keep_awake(on: bool) {
     unsafe { SetThreadExecutionState(if on { CONTINUOUS | SYSTEM_AND_DISPLAY } else { CONTINUOUS }) };
 }
 
+/// Il pulsante sinistro del mouse è ancora premuto? Se non lo è, Windows non comincia lo spostamento e
+/// winit, che lo crede in corso, ignora tutti quelli dopo.
+fn left_button_down() -> bool {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetKeyState(key: i32) -> i16;
+    }
+    // SAFETY: riceve solo un numero; 1 è il pulsante sinistro.
+    unsafe { GetKeyState(1) < 0 }
+}
+
 fn leave_player(ui: &AppWindow) {
     PREVIEWS.set(None);
     ui.set_playing(false);
@@ -874,7 +885,11 @@ impl WindowSize {
 
 fn main() -> Result<(), slint::PlatformError> {
     // OpenGL normale, non ES: nello stesso contesto disegna anche mpv (`video.rs`).
-    slint::BackendSelector::new().require_opengl_with_version(3, 3).select()?;
+    slint::BackendSelector::new()
+        .require_opengl_with_version(3, 3)
+        // senza la barra di Windows la finestra perderebbe anche l'ombra
+        .with_winit_window_attributes_hook(|a| a.with_undecorated_shadow(true))
+        .select()?;
     let ui = AppWindow::new()?;
     start_posters(&ui);
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
@@ -888,6 +903,16 @@ fn main() -> Result<(), slint::PlatformError> {
         WindowSize::save(weak.unwrap().window());
         slint::CloseRequestResponse::HideWindow
     });
+
+    let weak = ui.as_weak();
+    ui.global::<Frame>().on_drag(move || {
+        if left_button_down() {
+            // se non riesce la finestra resta dov'è
+            weak.unwrap().window().with_winit_window(|w| w.drag_window().ok());
+        }
+    });
+    let weak = ui.as_weak();
+    ui.global::<Frame>().on_close(move || weak.unwrap().invoke_close_window());
 
     let style = player::SubtitleStyle::load();
     let bar = ui.global::<Playback>();

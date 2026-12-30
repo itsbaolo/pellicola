@@ -1,8 +1,9 @@
 import "font/Jost.ttf";
 import { LineEdit, ScrollView } from "std-widgets.slint";
 import { Theme, PillButton, Keys } from "theme.slint";
+import { Frame, DragArea, WindowButtons } from "frame.slint";
 import { PlayerPage, Playback, Chapter, MenuOption } from "player.slint";
-export { Playback, Chapter, MenuOption }
+export { Playback, Chapter, MenuOption, Frame }
 
 export struct Movie {
     id: string,
@@ -1408,6 +1409,12 @@ component SearchBox inherits Rectangle {
 export component AppWindow inherits Window {
     title: "Pellicola";
     icon: @image-url("icona.svg");
+    // senza la barra di Windows: i suoi comandi sono in `frame.slint`
+    no-frame: true;
+    resize-border-width: Frame.maximized || Frame.full-screen ? 0px : 5px;
+    minimized <=> Frame.minimized;
+    maximized <=> Frame.maximized;
+    full-screen <=> Frame.full-screen;
     preferred-width: 1280px;
     preferred-height: 800px;
     min-width: 800px;
@@ -1415,6 +1422,9 @@ export component AppWindow inherits Window {
     background: Theme.bg;
     default-font-family: "Jost";
     default-font-size: 15px;
+
+    // come la X di Windows: prima si salva la dimensione della finestra
+    public function close-window() { root.close(); }
 
     in-out property <bool> logged-in: false;
     in-out property <string> server-url;
@@ -1625,6 +1635,7 @@ export component AppWindow inherits Window {
 
     if !root.logged-in: Rectangle {
         background: @radial-gradient(circle, #241d0c 0%, Theme.bg 70%);
+        DragArea { }
         VerticalLayout {
             alignment: center;
             HorizontalLayout {
@@ -1763,6 +1774,7 @@ export component AppWindow inherits Window {
             animate background { duration: 200ms; }
             // da scura copre le locandine: i clic non devono raggiungerle
             if header.solid: TouchArea { }
+            DragArea { y: 0; height: root.header-h; }
 
             HorizontalLayout {
                 x: 0;
@@ -1771,7 +1783,7 @@ export component AppWindow inherits Window {
                 height: root.header-h;
                 padding: 18px;
                 padding-left: 32px;
-                padding-right: 32px;
+                padding-right: Frame.reserved + 6px;
                 spacing: 4px;
                 Text {
                     text: "Pellicola";
@@ -1820,7 +1832,7 @@ export component AppWindow inherits Window {
                     }
                     if root.search != "" || -sv.content-y <= home.pin: Text {
                         x: 14px;
-                        width: parent.width - 28px;
+                        width: parent.width - 14px;
                         height: 100%;
                         // senza film lo stato si legge al centro della pagina
                         text: root.search == "" ? (root.movies.length > 0 ? root.status : "")
@@ -1833,7 +1845,7 @@ export component AppWindow inherits Window {
                     }
                 }
                 search-box := SearchBox {
-                    width: clamp(root.width * 0.24, 220px, 340px);
+                    width: clamp(root.width * 0.24, 180px, 340px);
                     text <=> root.search;
                     edited => {
                         root.genres-open = false;
@@ -1997,6 +2009,9 @@ export component AppWindow inherits Window {
         open-detail(id) => { root.open-detail(id); }
     }
 
+    // In cima a schede e profili, a destra del pulsante Indietro.
+    if root.logged-in && !root.playing && (root.detail-open || root.person-open): DragArea { x: 76px; y: 0; width: parent.width - 76px; height: 40px; }
+
     // Messaggi di errore (film che non parte, trailer, scheda non caricata). Clic per chiudere.
     if root.notice != "": Rectangle {
         x: (parent.width - self.width) / 2;
@@ -2023,5 +2038,12 @@ export component AppWindow inherits Window {
         stop => { root.stop(); }
         close => { root.back-home(); }
         toggle-fullscreen => { root.toggle-fullscreen(); }
+    }
+
+    // nel player si vedono e spariscono con la barra dei comandi
+    if !root.playing: WindowButtons {
+        x: parent.width - self.width;
+        // sulle pagine colorate il riquadro lascia passare il colore
+        box: root.detail-open || root.person-open ? #00000040 : #1a1c23e0;
     }
 }

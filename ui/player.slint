@@ -1,6 +1,7 @@
 // Schermata del player: solo i controlli, il video lo disegna mpv sotto la scena (src/video.rs).
 import { ScrollView } from "std-widgets.slint";
 import { Theme, PillButton } from "theme.slint";
+import { Frame, DragArea, WindowButtons } from "frame.slint";
 
 export struct Chapter {
     title: string,
@@ -601,8 +602,12 @@ component PlayerBar inherits Rectangle {
     Rectangle { background: Playback.paused ? #00000066 : #00000026; animate background { duration: 250ms; } }
     Rectangle { y: parent.height - 260px; height: 260px; background: @linear-gradient(0deg, #000000d8, transparent); }
 
-    RoundButton { x: 32px; y: 28px; icon-size: 16px; icon: "\u{e711}"; label: "Chiudi il film"; clicked => { root.close(); } }
-    VolumeBar { x: root.width - self.width - 32px; y: 28px; }
+    // in finestra la fila in alto è alla stessa altezza dei comandi della finestra
+    property <length> top: Frame.full-screen ? 28px : 16px;
+    DragArea { y: 0; height: 76px; }
+    RoundButton { x: 32px; y: root.top; icon-size: 16px; icon: "\u{e711}"; label: "Chiudi il film"; clicked => { root.close(); } }
+    VolumeBar { x: root.width - self.width - (Frame.full-screen ? 32px : Frame.reserved + 12px); y: root.top; }
+    if !Frame.full-screen: WindowButtons { x: parent.width - self.width; box: #1e2027b0; radius: 20px; }
 
     HorizontalLayout {
         width: self.preferred-width;
@@ -752,6 +757,8 @@ export component PlayerPage inherits Rectangle {
                 background: black;
                 // clic e rotella non arrivano al player
                 TouchArea { scroll-event => { accept } }
+                DragArea { y: 0; height: 76px; }
+                if !Frame.full-screen: WindowButtons { x: parent.width - self.width; }
                 VerticalLayout {
                     width: min(520px, parent.width - 96px);
                     height: self.preferred-height;
