@@ -61,12 +61,16 @@ flowchart LR
 
 Servono Windows a 64 bit, i driver della scheda video installati e un server Jellyfin raggiungibile.
 
-1. Scarica `pellicola-X.Y.Z-setup.exe` dall'[ultima versione](https://github.com/itsbaolo/pellicola/releases/latest) e aprilo. Installa Pellicola solo per il tuo utente, senza permessi di amministratore.
-2. Avvia Pellicola dal menu Start e inserisci indirizzo del server, utente e password.
+Nell'[ultima versione](https://github.com/itsbaolo/pellicola/releases/latest) ci sono due file con lo stesso programma: scegli quello che preferisci.
 
-Per aggiornarla apri il setup della versione nuova: accesso e impostazioni restano. Si toglie dalle app installate di Windows; per cancellare anche l'accesso salvato, prima scegli **Esci** nel menu dell'account.
+| | Setup | Zip |
+|:---|:---|:---|
+| File | `pellicola-X.Y.Z-setup.exe` | `pellicola-X.Y.Z-windows-x64.zip` |
+| Per iniziare | Aprilo: installa Pellicola nel menu Start, solo per il tuo utente e senza permessi di amministratore | Estrailo in una cartella e avvia `pellicola.exe`: deve restare insieme a `libmpv-2.dll` |
+| Per aggiornarla | Apri il setup della versione nuova | Sostituisci i file con quelli nuovi |
+| Per toglierla | Dalle app installate di Windows | Cancella la cartella |
 
-Chi non vuole installare niente può scaricare lo zip ed estrarlo in una cartella: `pellicola.exe` e `libmpv-2.dll` devono restare insieme.
+Al primo avvio inserisci indirizzo del server, utente e password. Aggiornando, accesso e impostazioni restano; per cancellare anche l'accesso salvato, prima di toglierla scegli **Esci** nel menu dell'account.
 
 Il programma non ha una firma digitale, quindi al primo avvio Windows può mostrare "PC protetto da Windows": **Ulteriori informazioni**, poi **Esegui comunque**.
 
