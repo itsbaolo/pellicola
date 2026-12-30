@@ -61,8 +61,12 @@ flowchart LR
 
 Servono Windows a 64 bit, i driver della scheda video installati e un server Jellyfin raggiungibile.
 
-1. Scarica lo zip dall'[ultima versione](https://github.com/itsbaolo/pellicola/releases/latest) ed estrailo in una cartella: `pellicola.exe` e `libmpv-2.dll` devono restare insieme.
-2. Avvia `pellicola.exe` e inserisci indirizzo del server, utente e password.
+1. Scarica `pellicola-X.Y.Z-setup.exe` dall'[ultima versione](https://github.com/itsbaolo/pellicola/releases/latest) e aprilo. Installa Pellicola solo per il tuo utente, senza permessi di amministratore.
+2. Avvia Pellicola dal menu Start e inserisci indirizzo del server, utente e password.
+
+Per aggiornarla apri il setup della versione nuova: accesso e impostazioni restano. Si toglie dalle app installate di Windows; per cancellare anche l'accesso salvato, prima scegli **Esci** nel menu dell'account.
+
+Chi non vuole installare niente può scaricare lo zip ed estrarlo in una cartella: `pellicola.exe` e `libmpv-2.dll` devono restare insieme.
 
 Il programma non ha una firma digitale, quindi al primo avvio Windows può mostrare "PC protetto da Windows": **Ulteriori informazioni**, poi **Esegui comunque**.
 
@@ -84,7 +88,7 @@ Servono Windows e [Rust](https://rustup.rs).
    .\target\release\pellicola.exe
    ```
 
-Lo zip da pubblicare si crea con `powershell -ExecutionPolicy Bypass -File pacchetto.ps1`, che lo mette in `target\pacchetto`.
+Setup e zip da pubblicare si creano con `powershell -ExecutionPolicy Bypass -File pacchetto.ps1`, che li mette in `target\pacchetto`. Serve [Inno Setup 6](https://jrsoftware.org/isinfo.php): `winget install JRSoftware.InnoSetup`.
 
 ## Anteprime sulla barra
 
@@ -131,8 +135,7 @@ I test si lanciano con `cargo test`.
 
 ## Stato del progetto
 
-In sviluppo. Per ora solo film e solo Windows; le serie TV non ci sono ancora. Si scarica come zip, senza installer.
-
+In sviluppo. Per ora solo film e solo Windows; le serie TV non ci sono ancora.
 ## Licenza
 
 Pellicola è software libero, con licenza [GPL-3.0](LICENSE): puoi usarla, modificarla e ridistribuirla, mantenendo la stessa licenza e il codice aperto.
