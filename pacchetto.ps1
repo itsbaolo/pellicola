@@ -1,9 +1,12 @@
-# Crea lo zip da pubblicare: target\pacchetto\pellicola-VERSIONE-windows-x64.zip
-# Serve libmpv-2.dll in target\release (vedi README).
+# Crea i file da pubblicare in target\pacchetto: pellicola-VERSIONE-windows-x64.zip e pellicola-VERSIONE-setup.exe
+# Servono libmpv-2.dll in target\release e Inno Setup 6 (vedi README).
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 $dll = 'target\release\libmpv-2.dll'
 if (-not (Test-Path $dll)) { throw "Manca $dll" }
+$iscc = "$env:LOCALAPPDATA\Programs", ${env:ProgramFiles(x86)}, $env:ProgramFiles |
+    ForEach-Object { "$_\Inno Setup 6\ISCC.exe" } | Where-Object { Test-Path $_ } | Select-Object -First 1
+if (-not $iscc) { throw 'Manca Inno Setup 6: winget install JRSoftware.InnoSetup' }
 
 $target = 'x86_64-pc-windows-msvc'
 $meta = cargo metadata --format-version 1 --locked --filter-platform $target | Out-String | ConvertFrom-Json
@@ -45,5 +48,6 @@ foreach ($g in $files | Group-Object Text) {
 [IO.File]::WriteAllLines("$PSScriptRoot\$out\LICENZE-COMPONENTI.txt", $text)
 
 Compress-Archive $out "$out.zip" -Force
-Get-Item "$out.zip"
-(Get-FileHash "$out.zip").Hash
+& $iscc /Qp "/DVersione=$($app.version)" "/DCartella=$out" pacchetto.iss
+if ($LASTEXITCODE) { throw 'Creazione del setup non riuscita' }
+Get-FileHash "$out.zip", "target\pacchetto\pellicola-$($app.version)-setup.exe" | Format-List Path, Hash
